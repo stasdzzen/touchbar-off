@@ -4,6 +4,7 @@
 #import <ServiceManagement/ServiceManagement.h>
 #include <dlfcn.h>
 #import "CleaningWindow.h"
+#import "UpdateDriver.h"
 
 // Сигнатуры сверены с Objective-C runtime на macOS 26.6.2.
 @interface NSObject (DFRBrightnessAPI)
@@ -76,6 +77,8 @@
 @property NSMenuItem *protectionItem;
 @property NSArray<CleaningWindow *> *windows;
 @property BOOL restoreKeyboardLock;
+@property SPUUpdater *updater;
+@property NSMenuItem *updateItem;
 @property NSMenuItem *loginItem;
 @property SMAppService *loginService;
 @end
@@ -176,6 +179,7 @@
     NSMenuItem *updates = [self.menu addItemWithTitle:NSLocalizedString(@"Проверить обновления…", nil) action:@selector(checkUpdates:) keyEquivalent:@""];
     updates.image = [NSImage imageWithSystemSymbolName:@"arrow.triangle.2.circlepath" accessibilityDescription:nil];
     updates.target = self;
+    self.updateItem = updates;
     NSMenuItem *website = [[NSMenuItem alloc] initWithTitle:@"Dzzen.com" action:@selector(openWebsite:) keyEquivalent:@""];
     website.image = [NSImage imageWithSystemSymbolName:@"arrow.up.right.square" accessibilityDescription:nil];
     website.target = self;
@@ -249,6 +253,7 @@
 - (void)updateKeyboardUI {
     BOOL locked = self.keyboardLock.isLocked;
     if (!locked && self.windows.count) [self finishCleaning:nil];
+    self.updateItem.enabled = !locked;
     self.keyboardToggle.state = locked ? NSControlStateValueOn : NSControlStateValueOff;
     self.keyboardRow.detail.stringValue = locked ? NSLocalizedString(@"Заблокирована", nil) : NSLocalizedString(@"Клавиши работают", nil);
     self.keyboardToggle.accessibilityHelp = NSLocalizedString(@"Выключите трекпадом или мышью, чтобы снова печатать.", nil);
@@ -313,6 +318,9 @@
 - (void)menuNeedsUpdate:(NSMenu *)menu {
     (void)menu;
     [self updateLoginItem];
+    BOOL busy = self.updater.sessionInProgress;
+    self.keyboardToggle.enabled = !busy;
+    self.screenRow.control.enabled = !busy;
     if (self.ready) {
         if (self.panelMissing) [self restorePanel];
         else if ([self.brightnessClient getDFRDisplayID] <= 0) self.panelMissing = YES;
@@ -438,40 +446,24 @@
     if (windows && !self.restoreKeyboardLock && self.keyboardLock.isLocked) [self.keyboardLock unlock];
 }
 
-static NSString *ReleaseVersion(NSData *data) {
-    id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-    id tag = [json isKindOfClass:NSDictionary.class] ? json[@"tag_name"] : nil;
-    if (![tag isKindOfClass:NSString.class] || [tag length] > 40) return nil;
-    if ([tag hasPrefix:@"v"]) tag = [tag substringFromIndex:1];
-    return [tag rangeOfString:@"^[0-9]+[.][0-9]+[.][0-9]+$" options:NSRegularExpressionSearch].location == NSNotFound ? nil : tag;
-}
-
+// Create the updater only in response to an explicit menu action.
 - (void)checkUpdates:(NSMenuItem *)item {
-    if (!item.enabled) return;
-    item.enabled = NO;
-    NSString *title = item.title;
-    item.title = NSLocalizedString(@"Проверяем обновления…", nil);
-    NSURL *url = [NSURL URLWithString:@"https://api.github.com/repos/stasdzzen/touchbar-off/releases/latest"];
-    NSURLRequest *request = [NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:15];
-    [[NSURLSession.sharedSession dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-        NSString *version = !error && [(NSHTTPURLResponse *)response statusCode] == 200 ? ReleaseVersion(data) : nil;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            item.enabled = YES;
-            item.title = title;
-            if (self.windows.count) return;
-            NSString *current = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
-            BOOL newer = version && [version compare:current options:NSNumericSearch] == NSOrderedDescending;
+    if (self.keyboardLock.isLocked || self.windows.count) return;
+    if (!self.updater) {
+        NSBundle *bundle = NSBundle.mainBundle;
+        UpdateDriver *driver = [[UpdateDriver alloc] initWithHostBundle:bundle delegate:nil];
+        SPUUpdater *updater = [[SPUUpdater alloc] initWithHostBundle:bundle applicationBundle:bundle userDriver:driver delegate:nil];
+        NSError *error = nil;
+        if (![updater startUpdater:&error]) {
             NSAlert *alert = [NSAlert new];
-            alert.messageText = !version ? NSLocalizedString(@"Не удалось проверить обновления", nil) :
-                (newer ? NSLocalizedString(@"Доступно обновление", nil) : NSLocalizedString(@"Новых версий нет", nil));
-            alert.informativeText = version ? [NSString stringWithFormat:NSLocalizedString(@"Установлено %@ · На GitHub %@", nil), current, version] :
-                NSLocalizedString(@"Проверьте подключение к интернету и попробуйте ещё раз.", nil);
-            [alert addButtonWithTitle:NSLocalizedString(@"Закрыть", nil)];
-            if (newer) [alert addButtonWithTitle:NSLocalizedString(@"Открыть на GitHub", nil)];
-            if (alert.runModal == NSAlertSecondButtonReturn)
-                [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"https://github.com/stasdzzen/touchbar-off/releases/latest"]];
-        });
-    }] resume];
+            alert.messageText = NSLocalizedString(@"Не удалось проверить обновления", nil);
+            alert.informativeText = error.localizedDescription ?: @"";
+            [alert runModal];
+            return;
+        }
+        self.updater = updater;
+    }
+    if (self.updater.canCheckForUpdates) [self.updater checkForUpdates];
 }
 
 - (void)openWebsite:(id)sender {

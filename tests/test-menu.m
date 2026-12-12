@@ -239,15 +239,22 @@ int main(void) { @autoreleasepool {
     backend.permission = YES;
     [app startCleaning:nil];
     assert(app.windows.count == 2 && app.keyboardLock.isLocked);
+    assert(!app.updateItem.enabled);
+    [app checkUpdates:app.updateItem];
+    assert(!app.updater);
     CleaningWindow *window = app.windows.firstObject;
     [window hideButton];
     [window revealButton];
     assert(!window.finish.hidden);
     [window.finish performClick:nil];
+    assert(app.updateItem.enabled && !app.updater);
     assert(!app.windows.count && !app.keyboardLock.isLocked);
     assert([app.keyboardLock lock]);
     PressEscape(backend);
     assert(app.keyboardLock.isLocked);
+    assert(!app.updateItem.enabled);
+    [app checkUpdates:app.updateItem];
+    assert(!app.updater);
     [app startCleaning:nil];
     PressEscape(backend);
     assert(!app.windows.count && app.keyboardLock.isLocked && !app.screenRow.control.state);
@@ -263,8 +270,6 @@ int main(void) { @autoreleasepool {
     [app startCleaning:nil];
     backend.active = NO;
     assert(!app.keyboardLock.isLocked && !app.windows.count);
-    assert([ReleaseVersion([@"{\"tag_name\":\"v1.10.0\"}" dataUsingEncoding:NSUTF8StringEncoding]) isEqualToString:@"1.10.0"]);
-    assert(!ReleaseVersion([@"{}" dataUsingEncoding:NSUTF8StringEncoding]));
 
     FakeLogin *login = [FakeLogin new];
     app.loginService = (id)login;

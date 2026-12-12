@@ -47,3 +47,7 @@
 "Не удалось переключить Touch Bar" = "Could not toggle the Touch Bar";
 "Запрашивать подтверждение перед включением Touch Bar" = "Confirm before turning on the Touch Bar";
 "Выход по Esc или мышью" = "Exit with Esc or the mouse";
+"Доступна версия %@" = "Version %@ is available";
+"Сейчас установлена версия %@. После обновления приложение перезапустится." = "Version %@ is installed. Mac Cleanup will restart after updating.";
+"Обновить" = "Update";
+"Позже" = "Later";
