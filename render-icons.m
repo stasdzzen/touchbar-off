@@ -16,21 +16,10 @@ static void render(NSString *path, int pixels, BOOL menu) {
         [power moveToPoint:NSMakePoint(10,12.2)]; [power lineToPoint:NSMakePoint(10,9.3)];
         power.lineWidth = 1.3; power.lineCapStyle = NSLineCapStyleRound; [power stroke];
     } else {
-        NSBezierPath *tile = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(64,64,896,896) xRadius:208 yRadius:208];
-        NSColor *light = [NSColor colorWithSRGBRed:128/255.0 green:102/255.0 blue:244/255.0 alpha:1];
-        NSColor *dark = [NSColor colorWithSRGBRed:67/255.0 green:50/255.0 blue:163/255.0 alpha:1];
-        [[[NSGradient alloc] initWithStartingColor:light endingColor:dark] drawInBezierPath:tile angle:-45];
-        NSBezierPath *frame = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(176,368,672,288) xRadius:104 yRadius:104];
-        [[NSColor colorWithSRGBRed:33/255.0 green:23/255.0 blue:77/255.0 alpha:.42] setFill]; [frame fill];
-        [[NSColor colorWithWhite:1 alpha:.9] setStroke]; frame.lineWidth=24; [frame stroke];
-        [[NSColor whiteColor] setStroke];
-        NSBezierPath *power = [NSBezierPath bezierPath];
-        [power appendBezierPathWithArcWithCenter:NSMakePoint(512,497.7) radius:88 startAngle:118.5 endAngle:421.5 clockwise:NO];
-        [power moveToPoint:NSMakePoint(512,613)]; [power lineToPoint:NSMakePoint(512,525)];
-        power.lineWidth=28; power.lineCapStyle=NSLineCapStyleRound; [power stroke];
-        [[NSColor colorWithWhite:1 alpha:.6] setFill];
-        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(278,496,32,32)] fill];
-        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(714,496,32,32)] fill];
+        NSImage *art = [[NSImage alloc] initWithContentsOfFile:@"assets/mac-cleanup.png"];
+        if (!art) exit(1);
+        NSGraphicsContext.currentContext.imageInterpolation = NSImageInterpolationHigh;
+        [art drawInRect:NSMakeRect(32,32,960,960)];
     }
     [NSGraphicsContext restoreGraphicsState];
     NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];

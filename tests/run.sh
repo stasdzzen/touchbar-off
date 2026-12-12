@@ -2,11 +2,20 @@
 set -eu
 cd -- "$(dirname -- "$0")/.."
 mkdir -p build/tests
-xcrun clang -Os -Wall -Wextra -Werror -fobjc-arc -framework Cocoa -framework ApplicationServices tests/test-app.m KeyboardLock.m -o build/tests/test-app
+xcrun clang -Os -Wall -Wextra -Werror -fobjc-arc -framework Cocoa -framework ServiceManagement -framework ApplicationServices tests/test-app.m KeyboardLock.m -o build/tests/test-app
 build/tests/test-app
-xcrun clang -Os -Wall -Wextra -Werror -fobjc-arc -framework Cocoa -framework ApplicationServices tests/test-menu.m KeyboardLock.m -o build/tests/test-menu
-build/tests/test-menu
-xcrun clang -Os -Wall -Wextra -Werror -fobjc-arc -framework Cocoa -framework ApplicationServices tests/test-keyboard.m KeyboardLock.m -o build/tests/test-keyboard
+xcrun clang -Os -Wall -Wextra -Werror -fobjc-arc -framework Cocoa -framework ServiceManagement -framework ApplicationServices tests/test-menu.m KeyboardLock.m -o build/tests/test-menu
+test_bundle="build/tests/MenuTests.app/Contents"
+mkdir -p "$test_bundle/MacOS" "$test_bundle/Resources"
+cp build/tests/test-menu "$test_bundle/MacOS/"
+cp -R en.lproj ru.lproj "$test_bundle/Resources/"
+plutil -lint en.lproj/*.strings ru.lproj/*.strings
+plutil -replace CFBundleIdentifier -string local.maccleanup.menutests -o "$test_bundle/Info.plist" Info.plist
+plutil -replace CFBundleExecutable -string test-menu "$test_bundle/Info.plist"
+for lang in en ru; do
+    "$test_bundle/MacOS/test-menu" -AppleLanguages "($lang)" -TestLanguage "$lang"
+done
+xcrun clang -Os -Wall -Wextra -Werror -fobjc-arc -framework Cocoa -framework ServiceManagement -framework ApplicationServices tests/test-keyboard.m KeyboardLock.m -o build/tests/test-keyboard
 build/tests/test-keyboard
 plutil -lint Info.plist
 sh -n build.sh build-app.sh package.sh tests/run.sh

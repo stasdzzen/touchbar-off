@@ -15,11 +15,30 @@
 - (BOOL)turnOff { return self.accept; }
 @end
 
+@interface FakeLogin : NSObject
+@property SMAppServiceStatus status;
+@end
+@implementation FakeLogin
+- (BOOL)registerAndReturnError:(NSError **)error { (void)error; self.status = SMAppServiceStatusEnabled; return YES; }
+- (BOOL)unregisterAndReturnError:(NSError **)error { (void)error; self.status = SMAppServiceStatusNotRegistered; return YES; }
+@end
+
 @interface MenuDelegate : AppDelegate
+@property BOOL answer;
+@property int confirmations;
+@property int menuOpens;
+@property int settingsOpened;
 @property int panelErrors;
 @property int keyboardErrors;
 @end
 @implementation MenuDelegate
+- (BOOL)confirmPanelOn { self.confirmations++; return self.answer; }
+- (NSArray<NSValue *> *)screenFrames {
+    return @[[NSValue valueWithRect:NSMakeRect(0,0,800,600)], [NSValue valueWithRect:NSMakeRect(-640,0,640,480)]];
+}
+- (void)presentCleaningWindows {}
+- (void)showMenuAtButton:(NSStatusBarButton *)button { (void)button; self.menuOpens++; }
+- (void)openLoginSettings { self.settingsOpened++; }
 - (void)showError:(NSString *)message { (void)message; self.panelErrors++; }
 - (void)showKeyboardError:(NSString *)message { (void)message; self.keyboardErrors++; }
 @end
@@ -40,7 +59,7 @@ static void StableGeometry(AppDelegate *app, NSSize size, NSArray<NSValue *> *fr
     assert(NSEqualSizes(app.menu.size, size));
     assert([Frames(app) isEqualToArray:frames]);
     assert([app.panelRow.label.stringValue isEqualToString:@"Touch Bar"]);
-    assert([app.keyboardRow.label.stringValue isEqualToString:@"Чистка клавиатуры"]);
+    assert([app.keyboardRow.label.stringValue isEqualToString:NSLocalizedString(@"Чистка клавиатуры", nil)]);
     // Все menu item titles постоянны; меняются только поля фиксированного размера.
     for (NSMenuItem *item in app.menu.itemArray) {
         if (item.view) assert(item.title.length == 0);
@@ -99,6 +118,14 @@ static void Render(NSString *appearanceName, NSString *suffix, BOOL enabled, BOO
 int main(void) { @autoreleasepool {
     [NSApplication sharedApplication];
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSString *language = [defaults stringForKey:@"TestLanguage"];
+    if (language) {
+        BOOL english = [language isEqualToString:@"en"];
+        NSString *name = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"];
+        assert([name isEqualToString:(english ? @"Mac Cleanup" : @"Чистка мака")]);
+        assert([NSLocalizedString(@"Чистка экрана", nil) isEqualToString:(english ? @"Clean Screen" : @"Чистка экрана")]);
+        NSLog(@"%@ / %@", name, NSLocalizedString(@"Чистка экрана", nil));
+    }
     id previous = [defaults objectForKey:@"TouchBarEnabled"];
     FakeKeyboardBackend *backend = [FakeKeyboardBackend new];
     backend.permission = backend.create = backend.enableOnStart = YES;
@@ -138,6 +165,13 @@ int main(void) { @autoreleasepool {
     app.toggle.state = NSControlStateValueOff;
     [app togglePanel:app.toggle];
     assert(app.panelErrors == 2 && app.toggle.state == NSControlStateValueOn);
+    assert(!app.toggle.enabled && app.panelMissing);
+    [app menuNeedsUpdate:app.menu];
+    assert(app.panelErrors == 2 && !app.toggle.enabled);
+    panel.displayID = 3;
+    panel.accept = YES;
+    [app menuNeedsUpdate:app.menu];
+    assert(app.toggle.enabled && app.enabled && !app.panelRejected);
     app.ready = NO;
     [app updateUI];
     assert(!app.toggle.enabled);
@@ -160,6 +194,73 @@ int main(void) { @autoreleasepool {
     backend.active = NO;
     [app menuNeedsUpdate:app.menu];
     assert(app.keyboardToggle.state == NSControlStateValueOff);
+    StableGeometry(app, size, frames);
+    app.ready = YES;
+    assert([app.keyboardLock lock]);
+    for (NSNumber *type in @[@(NSEventTypeLeftMouseUp), @(NSEventTypeRightMouseUp)]) {
+        NSEvent *event = [NSEvent mouseEventWithType:type.integerValue location:NSZeroPoint modifierFlags:0
+            timestamp:0 windowNumber:0 context:nil eventNumber:1 clickCount:1 pressure:0];
+        BOOL previousMode = app.enabled;
+        [app handleStatusEvent:event button:nil];
+        assert(app.menuOpens == 1 && app.keyboardLock.isLocked);
+        assert((previousMode != app.enabled) == (event.type == NSEventTypeRightMouseUp));
+    }
+    [app.keyboardLock unlock];
+    assert([app applyEnabled:NO]);
+    id protection = [defaults objectForKey:@"ConfirmTouchBarOn"];
+    if (!app.protectionItem.state) [app toggleProtection:nil];
+    MenuDelegate *restart = [MenuDelegate new];
+    [restart createMenu];
+    assert(restart.protectionItem.state == NSControlStateValueOn);
+    assert(![app applyEnabled:YES] && !app.enabled && app.confirmations == 1);
+    app.answer = YES;
+    assert([app applyEnabled:YES] && app.confirmations == 2);
+    [app restorePanel];
+    assert(app.confirmations == 2 && app.protectionItem.state);
+    [app toggleProtection:nil];
+    assert(![defaults boolForKey:@"ConfirmTouchBarOn"]);
+    if (protection) [defaults setObject:protection forKey:@"ConfirmTouchBarOn"];
+    else [defaults removeObjectForKey:@"ConfirmTouchBarOn"];
+
+    backend.permission = NO;
+    [app startCleaning:nil];
+    assert(!app.windows.count && !app.keyboardLock.isLocked);
+    backend.permission = YES;
+    [app startCleaning:nil];
+    assert(app.windows.count == 2 && app.keyboardLock.isLocked);
+    CleaningWindow *window = app.windows.firstObject;
+    [window hideButton];
+    [window revealButton];
+    assert(!window.finish.hidden);
+    [window.finish performClick:nil];
+    assert(!app.windows.count && !app.keyboardLock.isLocked);
+    assert([app.keyboardLock lock]);
+    [app startCleaning:nil];
+    [app finishCleaning:nil];
+    assert(!app.windows.count && app.keyboardLock.isLocked);
+    [app startCleaning:nil];
+    [app unlockKeyboardForLifecycle:nil];
+    assert(!app.windows.count && !app.keyboardLock.isLocked);
+    [app startCleaning:nil];
+    backend.active = NO;
+    assert(!app.keyboardLock.isLocked && !app.windows.count);
+    assert([ReleaseVersion([@"{\"tag_name\":\"v1.10.0\"}" dataUsingEncoding:NSUTF8StringEncoding]) isEqualToString:@"1.10.0"]);
+    assert(!ReleaseVersion([@"{}" dataUsingEncoding:NSUTF8StringEncoding]));
+    assert([NSImage imageWithSystemSymbolName:@"rectangle.slash" accessibilityDescription:nil]);
+    FakeLogin *login = [FakeLogin new];
+    app.loginService = (id)login;
+    [app toggleLogin:nil];
+    assert(login.status == SMAppServiceStatusEnabled && app.loginItem.state == NSControlStateValueOn);
+    [app toggleLogin:nil];
+    assert(login.status == SMAppServiceStatusNotRegistered && app.loginItem.state == NSControlStateValueOff);
+    login.status = SMAppServiceStatusRequiresApproval;
+    [app menuNeedsUpdate:app.menu];
+    assert([app.loginItem.title isEqualToString:NSLocalizedString(@"Разрешить автозапуск…", nil)]);
+    [app toggleLogin:nil];
+    assert(app.settingsOpened == 1 && login.status == SMAppServiceStatusRequiresApproval);
+    login.status = SMAppServiceStatusEnabled;
+    [app menuNeedsUpdate:app.menu];
+    assert(app.loginItem.state == NSControlStateValueOn);
     StableGeometry(app, size, frames);
     for (NSString *appearance in @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]) {
         NSString *suffix = [appearance isEqualToString:NSAppearanceNameAqua] ? @"light" : @"dark";

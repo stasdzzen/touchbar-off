@@ -34,13 +34,13 @@ static BOOL TBPointerEvent(CGEventType type) {
 - (instancetype)initWithBackend:(id<TBKeyboardBackend>)backend {
     if ((self = [super init])) {
         _backend = backend;
-        _status = @"Клавиатура доступна";
+        _status = NSLocalizedString(@"Клавиатура доступна", nil);
     }
     return self;
 }
 - (BOOL)isLocked {
     if (_locked && ![self.backend isEnabled]) {
-        [self unlockWithStatus:@"Клавиатура доступна: перехват отключён macOS"];
+        [self unlockWithStatus:NSLocalizedString(@"Клавиатура доступна: перехват отключён macOS", nil)];
     }
     return _locked;
 }
@@ -51,7 +51,7 @@ static BOOL TBPointerEvent(CGEventType type) {
     if (self.isLocked) return YES;
     // Запрос вызывается исключительно из действия кнопки, а не при запуске.
     if (![self.backend requestAccessibility]) {
-        [self unlockWithStatus:@"Клавиатура доступна: разрешите Универсальный доступ и нажмите снова"];
+        [self unlockWithStatus:NSLocalizedString(@"Клавиатура доступна: разрешите Универсальный доступ и нажмите снова", nil)];
         return NO;
     }
     __weak TBKeyboardLock *weakSelf = self;
@@ -60,15 +60,15 @@ static BOOL TBPointerEvent(CGEventType type) {
         return owner ? [owner handleEvent:event type:type] : event;
     }];
     if (!started || ![self.backend isEnabled]) {
-        [self unlockWithStatus:@"Клавиатура доступна: macOS не включила перехват"];
+        [self unlockWithStatus:NSLocalizedString(@"Клавиатура доступна: macOS не включила перехват", nil)];
         return NO;
     }
     _locked = YES;
-    self.status = @"Клавиатура заблокирована для чистки";
+    self.status = NSLocalizedString(@"Клавиатура заблокирована для чистки", nil);
     [self changed];
     return YES;
 }
-- (void)unlock { [self unlockWithStatus:@"Клавиатура доступна"]; }
+- (void)unlock { [self unlockWithStatus:NSLocalizedString(@"Клавиатура доступна", nil)]; }
 - (void)unlockWithStatus:(NSString *)status {
     _locked = NO;
     [self.backend stop];
@@ -78,7 +78,7 @@ static BOOL TBPointerEvent(CGEventType type) {
 - (CGEventRef)handleEvent:(CGEventRef)event type:(CGEventType)type {
     if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
         // Fail-open: никогда не включаем tap автоматически после сбоя.
-        [self unlockWithStatus:@"Клавиатура доступна: перехват отключён macOS"];
+        [self unlockWithStatus:NSLocalizedString(@"Клавиатура доступна: перехват отключён macOS", nil)];
         return event;
     }
     if (!self.isLocked || !event) return event;
