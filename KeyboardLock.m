@@ -3,6 +3,7 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import <IOKit/hidsystem/ev_keymap.h>
 #include <unistd.h>
+#import <Carbon/Carbon.h>
 
 // NX_SYSDEFINED / NX_SUBTYPE_AUX_CONTROL_BUTTONS из системного event API.
 static const CGEventType TBSystemDefined = (CGEventType)14;
@@ -92,8 +93,15 @@ static BOOL TBPointerEvent(CGEventType type) {
         return event;
     }
     if (type == kCGEventKeyDown || type == kCGEventKeyUp || type == kCGEventFlagsChanged) {
+        CGKeyCode code = (CGKeyCode)CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
+        if (type == kCGEventKeyDown && code == kVK_Escape && self.screenEscape &&
+            !CGEventGetIntegerValueField(event, kCGKeyboardEventAutorepeat)) {
+            // Закрываем окна после возврата из системного callback.
+            dispatch_async(dispatch_get_main_queue(), self.screenEscape);
+            return NULL;
+        }
         // Power не блокируется. Touch ID не является клавиатурным CGEvent.
-        return CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode) == TBPowerKeyCode ? event : NULL;
+        return code == TBPowerKeyCode ? event : NULL;
     }
     if (type == TBSystemDefined) {
         NSEvent *native = [NSEvent eventWithCGEvent:event];

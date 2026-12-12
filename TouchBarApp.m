@@ -72,7 +72,7 @@
 @property BOOL ready;
 @property BOOL panelMissing;
 @property BOOL panelRejected;
-@property NSImage *menuIcon;
+@property TBToggleRow *screenRow;
 @property NSMenuItem *protectionItem;
 @property NSArray<CleaningWindow *> *windows;
 @property BOOL restoreKeyboardLock;
@@ -89,7 +89,7 @@
     NSImage *icon = [[NSBundle mainBundle] imageForResource:@"MenuIcon"];
     icon.size = NSMakeSize(20, 18);
     icon.template = YES;
-    self.menuIcon = icon;
+    self.statusItem.button.image = icon;
     if (!icon) self.statusItem.button.title = @"TB";
     self.statusItem.button.accessibilityLabel = @"Touch Bar";
     self.loginService = SMAppService.mainAppService;
@@ -153,11 +153,15 @@
     __weak AppDelegate *weakSelf = self;
     self.keyboardLock.stateChanged = ^{ [weakSelf updateKeyboardUI]; };
 
-    [self.menu addItem:NSMenuItem.separatorItem];
-    NSMenuItem *screen = [self.menu addItemWithTitle:NSLocalizedString(@"Чистка экрана", nil) action:@selector(startCleaning:) keyEquivalent:@""];
-    screen.target = self;
-    screen.image = [NSImage imageWithSystemSymbolName:@"display" accessibilityDescription:nil];
-    screen.toolTip = NSLocalizedString(@"Чёрный экран и блокировка всех клавиатур. Двигайте мышью, чтобы увидеть кнопку выхода.", nil);
+    self.screenRow = [[TBToggleRow alloc] initWithTitle:NSLocalizedString(@"Чистка экрана", nil)
+        symbol:@"display" color:NSColor.systemBlueColor target:self action:@selector(toggleScreen:)];
+    self.screenRow.detail.stringValue = NSLocalizedString(@"Выход по Esc или мышью", nil);
+    self.screenRow.control.accessibilityHelp = self.screenRow.detail.stringValue;
+    self.screenRow.control.toolTip = NSLocalizedString(@"Чёрный экран и блокировка всех клавиатур. Двигайте мышью, чтобы увидеть кнопку выхода.", nil);
+    NSMenuItem *screen = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
+    screen.view = self.screenRow;
+    [self.menu addItem:screen];
+
     [self.menu addItem:NSMenuItem.separatorItem];
     self.protectionItem = [self.menu addItemWithTitle:NSLocalizedString(@"Защита Touch Bar", nil) action:@selector(toggleProtection:) keyEquivalent:@""];
     self.protectionItem.target = self;
@@ -236,12 +240,6 @@
     NSStatusBarButton *button = self.statusItem.button;
     if (!button) return;
     BOOL locked = self.keyboardToggle.state == NSControlStateValueOn;
-    NSString *symbol = locked ? @"lock.fill" :
-        (self.panelMissing || self.panelRejected ? @"exclamationmark.triangle" :
-        (!self.ready ? @"sparkles" : (self.enabled ? nil : @"rectangle.slash")));
-    button.image = symbol ? [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil] : self.menuIcon;
-    button.imagePosition = button.image ? NSImageOnly : NSNoImage;
-    button.title = button.image ? @"" : @"TB";
     button.toolTip = [NSString stringWithFormat:@"Touch Bar — %@\n%@%@",
         self.panelRow.detail.stringValue, locked ? NSLocalizedString(@"Клавиатура заблокирована", nil) : NSLocalizedString(@"Клавиатура доступна", nil),
         self.toggle.enabled ? NSLocalizedString(@"\nПравый клик переключает Touch Bar", nil) : @""];
@@ -377,6 +375,16 @@
     return frames;
 }
 
+- (void)toggleScreen:(NSSwitch *)sender {
+    if (sender.state == NSControlStateValueOn) {
+        [self.menu cancelTracking];
+        [self startCleaning:sender];
+    } else {
+        [self finishCleaning:sender];
+    }
+    sender.state = self.windows.count ? NSControlStateValueOn : NSControlStateValueOff;
+}
+
 - (void)startCleaning:(id)sender {
     (void)sender;
     NSArray<NSValue *> *frames = self.screenFrames;
@@ -397,6 +405,13 @@
         [self finishCleaning:nil];
         return;
     }
+    self.screenRow.control.state = NSControlStateValueOn;
+    __weak AppDelegate *weakSelf = self;
+    __weak CleaningWindow *session = self.windows.firstObject;
+    self.keyboardLock.screenEscape = ^{
+        // Запоздалое событие не должно закрыть следующую сессию.
+        if (session && weakSelf.windows.firstObject == session) [weakSelf finishCleaning:nil];
+    };
     [self presentCleaningWindows];
 }
 
@@ -414,6 +429,8 @@
     (void)sender;
     NSArray *windows = self.windows;
     self.windows = nil;
+    self.keyboardLock.screenEscape = nil;
+    self.screenRow.control.state = NSControlStateValueOff;
     for (CleaningWindow *window in windows) {
         [NSObject cancelPreviousPerformRequestsWithTarget:window];
         [window orderOut:nil];

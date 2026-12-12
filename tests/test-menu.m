@@ -45,7 +45,7 @@
 
 static NSArray<NSValue *> *Frames(AppDelegate *app) {
     NSMutableArray<NSValue *> *frames = [NSMutableArray new];
-    for (TBToggleRow *row in @[app.panelRow, app.keyboardRow]) {
+    for (TBToggleRow *row in @[app.panelRow, app.keyboardRow, app.screenRow]) {
         [row layoutSubtreeIfNeeded];
         for (NSView *view in @[row, row.control, row.label, row.detail]) {
             [frames addObject:[NSValue valueWithRect:view.frame]];
@@ -64,7 +64,7 @@ static void StableGeometry(AppDelegate *app, NSSize size, NSArray<NSValue *> *fr
     for (NSMenuItem *item in app.menu.itemArray) {
         if (item.view) assert(item.title.length == 0);
     }
-    for (TBToggleRow *row in @[app.panelRow, app.keyboardRow]) {
+    for (TBToggleRow *row in @[app.panelRow, app.keyboardRow, app.screenRow]) {
         NSSize text = [row.detail.stringValue sizeWithAttributes:@{NSFontAttributeName: row.detail.font}];
         assert(text.width <= NSWidth(row.detail.bounds) - 4);
     }
@@ -89,30 +89,39 @@ static void Render(NSString *appearanceName, NSString *suffix, BOOL enabled, BOO
     app.enabled = enabled;
     [app createMenu];
     if (locked) assert([app.keyboardLock lock]);
-    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 128)
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 192)
         styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
     window.releasedWhenClosed = NO;
-    MenuPreview *preview = [[MenuPreview alloc] initWithFrame:NSMakeRect(0, 0, 320, 128)];
+    MenuPreview *preview = [[MenuPreview alloc] initWithFrame:NSMakeRect(0, 0, 320, 192)];
     window.contentView = preview;
     window.appearance = [NSAppearance appearanceNamed:appearanceName];
     // NSMenu задаёт frame своих views при смене window. Сначала отсоединяем.
     for (NSMenuItem *item in app.menu.itemArray) if (item.view) item.view = nil;
     [preview addSubview:app.panelRow];
     [preview addSubview:app.keyboardRow];
-    app.panelRow.frame = NSMakeRect(0, 64, 320, 64);
-    app.keyboardRow.frame = NSMakeRect(0, 0, 320, 64);
+    [preview addSubview:app.screenRow];
+    app.screenRow.frame = NSMakeRect(0, 0, 320, 64);
+    app.panelRow.frame = NSMakeRect(0, 128, 320, 64);
+    app.keyboardRow.frame = NSMakeRect(0, 64, 320, 64);
     [window.appearance performAsCurrentDrawingAppearance:^{
         [preview layoutSubtreeIfNeeded];
         NSBitmapImageRep *bitmap = [preview bitmapImageRepForCachingDisplayInRect:preview.bounds];
         assert(bitmap);
         [preview cacheDisplayInRect:preview.bounds toBitmapImageRep:bitmap];
-        assert(NSEqualRects(app.panelRow.frame, NSMakeRect(0, 64, 320, 64)));
-        assert(NSEqualRects(app.keyboardRow.frame, NSMakeRect(0, 0, 320, 64)));
+        assert(NSEqualRects(app.panelRow.frame, NSMakeRect(0, 128, 320, 64)));
+        assert(NSEqualRects(app.keyboardRow.frame, NSMakeRect(0, 64, 320, 64)));
         NSString *file = [NSString stringWithFormat:@"build/tests/menu-%@-%@.png", suffix, locked ? @"on" : @"off"];
         assert([[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:file atomically:YES]);
     }];
     [app.keyboardLock unlock];
     [window close];
+}
+
+static void PressEscape(FakeKeyboardBackend *backend) {
+    CGEventRef key = CGEventCreateKeyboardEvent(NULL, 53, true);
+    assert(key && backend.handler(kCGEventKeyDown, key) == NULL);
+    CFRelease(key);
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
 }
 
 int main(void) { @autoreleasepool {
@@ -223,7 +232,9 @@ int main(void) { @autoreleasepool {
     else [defaults removeObjectForKey:@"ConfirmTouchBarOn"];
 
     backend.permission = NO;
-    [app startCleaning:nil];
+    app.screenRow.control.state = NSControlStateValueOn;
+    [app toggleScreen:app.screenRow.control];
+    assert(!app.screenRow.control.state);
     assert(!app.windows.count && !app.keyboardLock.isLocked);
     backend.permission = YES;
     [app startCleaning:nil];
@@ -235,9 +246,17 @@ int main(void) { @autoreleasepool {
     [window.finish performClick:nil];
     assert(!app.windows.count && !app.keyboardLock.isLocked);
     assert([app.keyboardLock lock]);
+    PressEscape(backend);
+    assert(app.keyboardLock.isLocked);
     [app startCleaning:nil];
-    [app finishCleaning:nil];
-    assert(!app.windows.count && app.keyboardLock.isLocked);
+    PressEscape(backend);
+    assert(!app.windows.count && app.keyboardLock.isLocked && !app.screenRow.control.state);
+    [app.keyboardLock unlock];
+    app.screenRow.control.state = NSControlStateValueOn;
+    [app toggleScreen:app.screenRow.control];
+    assert(app.windows.count == 2 && app.screenRow.control.state);
+    PressEscape(backend);
+    assert(!app.windows.count && !app.keyboardLock.isLocked && !app.screenRow.control.state);
     [app startCleaning:nil];
     [app unlockKeyboardForLifecycle:nil];
     assert(!app.windows.count && !app.keyboardLock.isLocked);
@@ -246,7 +265,7 @@ int main(void) { @autoreleasepool {
     assert(!app.keyboardLock.isLocked && !app.windows.count);
     assert([ReleaseVersion([@"{\"tag_name\":\"v1.10.0\"}" dataUsingEncoding:NSUTF8StringEncoding]) isEqualToString:@"1.10.0"]);
     assert(!ReleaseVersion([@"{}" dataUsingEncoding:NSUTF8StringEncoding]));
-    assert([NSImage imageWithSystemSymbolName:@"rectangle.slash" accessibilityDescription:nil]);
+
     FakeLogin *login = [FakeLogin new];
     app.loginService = (id)login;
     [app toggleLogin:nil];
