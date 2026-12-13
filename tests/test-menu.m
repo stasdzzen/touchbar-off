@@ -127,8 +127,46 @@ static void PressEscape(FakeKeyboardBackend *backend) {
     [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
 }
 
+static void TestMaintenance(void) {
+    TBMaintenance *cleanup = [TBMaintenance new];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *domain = [@"local.maccleanup.fixture." stringByAppendingString:NSUUID.UUID.UUIDString];
+    cleanup.domains = @[domain, [domain stringByAppendingString:@".old"]];
+    cleanup.library = [fm.temporaryDirectory URLByAppendingPathComponent:domain];
+    cleanup.temporary = [cleanup.library URLByAppendingPathComponent:@"tmp"];
+    cleanup.defaults = [[NSUserDefaults alloc] initWithSuiteName:domain];
+    NSURL *sentinel = [cleanup.library URLByAppendingPathComponent:@"Caches/other.app"];
+    for (NSString *name in cleanup.domains) {
+        [cleanup.defaults setPersistentDomain:@{@"TouchBarEnabled":@YES} forName:name];
+        for (NSString *folder in @[@"Caches", @"HTTPStorages", @"Application Support", @"tmp"]) {
+            NSURL *dir = [[cleanup.library URLByAppendingPathComponent:folder] URLByAppendingPathComponent:name];
+            assert([fm createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil]);
+            assert([@"fixture" writeToURL:[dir URLByAppendingPathComponent:@"data"] atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+        }
+    }
+    assert([@"keep" writeToURL:sentinel atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+    for (int remove = 0; remove <= 1; remove++) {
+        NSAlert *alert = [cleanup confirmationForRemoval:remove bundleURL:NSBundle.mainBundle.bundleURL];
+        assert(alert.buttons.count == 2 && alert.buttons[1].hasDestructiveAction);
+        assert([alert.buttons[0].keyEquivalent isEqualToString:@"\r"]);
+        assert(!alert.buttons[1].keyEquivalent.length);
+        assert(alert.buttons[0].hasDestructiveAction == NO);
+    }
+    assert(![cleanup clearData].count);
+    assert(![cleanup clearData].count);
+    assert([fm fileExistsAtPath:sentinel.path]);
+    for (NSString *name in cleanup.domains) {
+        assert(![cleanup.defaults persistentDomainForName:name].count);
+        for (NSString *folder in @[@"Caches", @"HTTPStorages", @"Application Support", @"tmp"])
+            assert(![fm fileExistsAtPath:[[cleanup.library URLByAppendingPathComponent:folder] URLByAppendingPathComponent:name].path]);
+    }
+    assert([fm removeItemAtURL:cleanup.library error:nil]);
+    puts("OK: isolated current and legacy domains, caches, temporary items, confirmation defaults and unrelated files.");
+}
+
 int main(void) { @autoreleasepool {
     [NSApplication sharedApplication];
+    TestMaintenance();
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     NSString *language = [defaults stringForKey:@"TestLanguage"];
     if (language) {

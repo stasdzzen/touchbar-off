@@ -25,8 +25,8 @@ cat > "$feed" <<XML
       <sparkle:version>$build</sparkle:version>
       <sparkle:shortVersionString>$version</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-      <description xml:lang="en" sparkle:descriptionFormat="plain-text">Compact menu, new app identifier and improved keyboard and screen cleaning diagnostics. Grant Accessibility access to the new copy and check Launch at Login.</description>
-      <description xml:lang="ru" sparkle:descriptionFormat="plain-text">Обновлено меню, изменён идентификатор приложения и добавлена диагностика чистки клавиатуры и экрана. Разрешите универсальный доступ новой копии и проверьте автозапуск.</description>
+      <description xml:lang="en" sparkle:descriptionFormat="plain-text">Reset settings or move the app to the Trash from the menu. Both actions require confirmation.</description>
+      <description xml:lang="ru" sparkle:descriptionFormat="plain-text">В меню можно сбросить настройки или переместить приложение в Корзину. Обе команды требуют подтверждения.</description>
       <enclosure url="https://github.com/stasdzzen/touchbar-off/releases/download/v$version/$archive" sparkle:edSignature="$signature" length="$length" type="application/octet-stream"/>
     </item>
   </channel>

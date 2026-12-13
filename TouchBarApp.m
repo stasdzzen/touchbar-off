@@ -16,6 +16,7 @@
 @end
 
 #import "MenuDesign.h"
+#import "Maintenance.h"
 
 @interface AppDelegate : NSObject <NSApplicationDelegate, NSMenuDelegate>
 @property NSStatusItem *statusItem;
@@ -36,6 +37,9 @@
 @property BOOL restoreKeyboardLock;
 @property SPUUpdater *updater;
 @property NSMenuItem *updateItem;
+@property NSMenuItem *resetItem;
+@property NSMenuItem *removeItem;
+@property BOOL maintaining;
 @property NSMenuItem *loginItem;
 @property SMAppService *loginService;
 @end
@@ -143,6 +147,13 @@ static void ImportPanelSettings(NSUserDefaults *defaults, NSDictionary *previous
     updates.image = [NSImage imageWithSystemSymbolName:@"arrow.triangle.2.circlepath" accessibilityDescription:nil];
     updates.target = self;
     self.updateItem = updates;
+    self.resetItem = [self.menu addItemWithTitle:NSLocalizedString(@"Сбросить настройки…", nil) action:@selector(resetSettings:) keyEquivalent:@""];
+    self.resetItem.image = [NSImage imageWithSystemSymbolName:@"arrow.counterclockwise" accessibilityDescription:nil];
+    self.resetItem.target = self;
+    self.removeItem = [self.menu addItemWithTitle:NSLocalizedString(@"Удалить приложение…", nil) action:@selector(uninstall:) keyEquivalent:@""];
+    self.removeItem.image = [NSImage imageWithSystemSymbolName:@"trash" accessibilityDescription:nil];
+    self.removeItem.target = self;
+    [self.menu addItem:NSMenuItem.separatorItem];
     NSMenuItem *website = [[NSMenuItem alloc] initWithTitle:@"Dzzen.com" action:@selector(openWebsite:) keyEquivalent:@""];
     website.image = [NSImage imageWithSystemSymbolName:@"arrow.up.right.square" accessibilityDescription:nil];
     website.target = self;
@@ -169,6 +180,7 @@ static void ImportPanelSettings(NSUserDefaults *defaults, NSDictionary *previous
 }
 
 - (void)restorePanel {
+    if (self.maintaining) return;
     [self applyEnabled:self.enabled interactive:NO];
 }
 
@@ -287,6 +299,7 @@ static void ImportPanelSettings(NSUserDefaults *defaults, NSDictionary *previous
     (void)menu;
     [self updateLoginItem];
     BOOL busy = self.updater.sessionInProgress;
+    self.resetItem.enabled = self.removeItem.enabled = !busy && !self.windows.count;
     self.keyboardToggle.enabled = !busy;
     self.screenRow.control.enabled = !busy;
     if (self.ready) {
@@ -474,6 +487,69 @@ static void ImportPanelSettings(NSUserDefaults *defaults, NSDictionary *previous
     alert.informativeText = message;
     [alert addButtonWithTitle:NSLocalizedString(@"Понятно", nil)];
     [alert runModal];
+}
+
+- (void)resetSettings:(id)sender { (void)sender; [self performMaintenance:NO]; }
+- (void)uninstall:(id)sender { (void)sender; [self performMaintenance:YES]; }
+
+- (void)maintenanceError:(NSString *)message {
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = NSLocalizedString(@"Не удалось завершить действие", nil);
+    alert.informativeText = message;
+    [alert addButtonWithTitle:NSLocalizedString(@"Понятно", nil)];
+    [alert runModal];
+}
+
+- (TBMaintenance *)maintenanceContext { return [TBMaintenance new]; }
+
+- (void)performMaintenance:(BOOL)remove {
+    if (self.maintaining || self.updater.sessionInProgress || self.windows.count) return;
+    TBMaintenance *cleanup = self.maintenanceContext;
+    NSURL *url = NSBundle.mainBundle.bundleURL;
+    if (![url.pathExtension isEqual:@"app"] || ![cleanup.domains.firstObject isEqual:NSBundle.mainBundle.bundleIdentifier] ||
+        ![NSFileManager.defaultManager isExecutableFileAtPath:NSBundle.mainBundle.executablePath]) {
+        [self maintenanceError:NSLocalizedString(@"Откройте установленную копию приложения и повторите попытку.", nil)];
+        return;
+    }
+    NSAlert *alert = [cleanup confirmationForRemoval:remove bundleURL:url];
+    if (alert.runModal != NSAlertSecondButtonReturn || self.updater.sessionInProgress) return;
+    self.maintaining = YES;
+    [self.keyboardLock unlock];
+    NSError *error = nil;
+    SMAppServiceStatus login = self.loginService.status;
+    BOOL registered = login == SMAppServiceStatusEnabled || login == SMAppServiceStatusRequiresApproval;
+    if (registered && ![self.loginService unregisterAndReturnError:&error]) {
+        self.maintaining = NO;
+        [self maintenanceError:error.localizedDescription ?: NSLocalizedString(@"Не удалось изменить автозапуск", nil)];
+        return;
+    }
+    if (remove && ![NSFileManager.defaultManager trashItemAtURL:url resultingItemURL:nil error:&error]) {
+        NSString *message = error.localizedDescription ?: NSLocalizedString(@"Не удалось переместить приложение в Корзину.", nil);
+        if (login == SMAppServiceStatusEnabled && ![self.loginService registerAndReturnError:nil])
+            message = [message stringByAppendingFormat:@"\n%@", NSLocalizedString(@"Проверьте объекты входа в настройках macOS.", nil)];
+        self.maintaining = NO;
+        [self maintenanceError:message];
+        return;
+    }
+    self.statusItem.visible = NO;
+    NSArray *failures = [cleanup clearData];
+    if (failures.count) {
+        [self maintenanceError:[NSString stringWithFormat:NSLocalizedString(@"Не удалось очистить следующие данные\n%@", nil),
+                                [failures componentsJoinedByString:@"\n"]]];
+    }
+    if (remove || failures.count) {
+        [NSApp terminate:nil];
+        return;
+    }
+    NSWorkspaceOpenConfiguration *config = [NSWorkspaceOpenConfiguration configuration];
+    config.createsNewApplicationInstance = YES;
+    [NSWorkspace.sharedWorkspace openApplicationAtURL:url configuration:config
+        completionHandler:^(NSRunningApplication *app, NSError *launchError) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (!app || launchError) [self maintenanceError:NSLocalizedString(@"Настройки сброшены. Откройте приложение вручную.", nil)];
+                [NSApp terminate:nil];
+            });
+        }];
 }
 
 - (void)quit:(id)sender {

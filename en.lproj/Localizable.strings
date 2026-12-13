@@ -57,3 +57,17 @@
 "Скопировать диагностику" = "Copy Diagnostics";
 "Открыть настройки" = "Open Settings";
 "Настройки" = "Settings";
+"Удалить приложение?" = "Remove Mac Cleanup?";
+"Сбросить настройки?" = "Reset settings?";
+"Автозапуск будет отключён. Настройки и кеши текущей и прежней версий для вашей учётной записи будут удалены безвозвратно." = "Launch at Login will be disabled. Settings and caches for this and previous versions will be permanently deleted for your account.";
+"Эта копия переместится в Корзину и станет недоступна другим пользователям этого Mac. Запись в «Универсальном доступе» можно удалить вручную.\n\n%@" = "This copy will move to the Trash and will no longer be available to other users of this Mac. You can remove the Accessibility entry manually.\n\n%@";
+"Приложение перезапустится с исходными настройками и погасит Touch Bar. Системные разрешения сохранятся." = "The app will restart with default settings and turn off the Touch Bar. System permissions will stay unchanged.";
+"Удалить" = "Remove";
+"Сбросить" = "Reset";
+"Сбросить настройки…" = "Reset Settings…";
+"Удалить приложение…" = "Remove Mac Cleanup…";
+"Не удалось завершить действие" = "Could not complete the action";
+"Откройте установленную копию приложения и повторите попытку." = "Open the installed copy of the app and try again.";
+"Не удалось переместить приложение в Корзину." = "Could not move the app to the Trash.";
+"Не удалось очистить следующие данные\n%@" = "Could not clear the following data\n%@";
+"Настройки сброшены. Откройте приложение вручную." = "Settings were reset. Please reopen the app manually.";
