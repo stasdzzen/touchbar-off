@@ -10,16 +10,16 @@ private func t(_ ru: String, _ en: String) -> String {
 private func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
 
 enum SectionID: Int, CaseIterable {
-    case junk, large, duplicates, apps, ai, remnants, trash, smart, disk, installers, empty, developer, exclusions, history, login, physical, photos
+    case junk, large, duplicates, apps, ai, remnants, trash, smart, disk, installers, empty, developer, exclusions, history, login, physical, photos, quick
     var folderRequired: Bool { [.large,.duplicates,.disk,.empty].contains(self) }
     var title: String {
         [t("Мусор","Junk"),t("Большие файлы","Large files"),t("Дубликаты","Duplicates"),
          t("Приложения","Applications"),t("ИИ-приложения","AI apps"),t("Возможные остатки","Possible leftovers"),t("Корзина","Trash"),
-         t("Умная очистка","Smart Cleanup"),t("Анализ диска","Disk Analysis"),t("Установщики","Installers"),
+         t("Расширенная проверка","Advanced scan"),t("Анализ диска","Disk Analysis"),t("Установщики","Installers"),
          t("Пустые папки","Empty folders"),t("Разработка","Developer"),t("Исключения","Exclusions"),
-         t("История","History"),t("Автозагрузка","Login Items"),t("Чистка Mac","Clean Mac"),t("Фото и видео","Photos and videos")][rawValue]
+         t("История","History"),t("Автозагрузка","Login Items"),t("Чистка Mac","Clean Mac"),t("Фото и видео","Photos and videos"),t("Очистка диска","Disk Cleanup")][rawValue]
     }
-    var icon: String { ["sparkles","doc","square.on.square","app.dashed","cpu","archivebox","trash","wand.and.stars","chart.bar","shippingbox","folder","hammer","shield","clock","power","macbook","photo"][rawValue] }
+    var icon: String { ["sparkles","doc","square.on.square","app.dashed","cpu","archivebox","trash","wand.and.stars","chart.bar","shippingbox","folder","hammer","shield","clock","power","macbook","photo","sparkles"][rawValue] }
     var hint: String {
         switch self {
         case .smart: return t("Кеши, журналы, установщики, остатки и данные ИИ без повторов. Проверьте каждую группу.","Review caches, logs, installers, leftovers and AI data without double counting.")
@@ -27,7 +27,7 @@ enum SectionID: Int, CaseIterable {
         case .empty: return t("Только полностью пустые папки. Каталоги проектов пропускаются.","Only completely empty folders. Project directories are skipped.")
         case .installers: return t("Образы дисков и пакеты из Загрузок. Дата последнего изменения указана рядом.","Disk images and packages from Downloads with modification dates.")
         case .developer: return t("Старые файлы DerivedData и симуляторы Xcode. Симуляторы доступны для просмотра.","Old DerivedData files and Xcode simulators. Simulators are read-only.")
-        case .exclusions,.history,.login,.physical,.photos: return ""
+        case .exclusions,.history,.login,.physical,.photos,.quick: return ""
         case .junk: return t("Кеши и журналы старше 30 дней, включая DerivedData. Установщики — из Загрузок.","Caches and logs older than 30 days, including DerivedData. Installers from Downloads.")
         case .large: return t("Файлы от 100 МБ в выбранной папке и её подпапках.","Files of 100 MB or larger in the selected folder and its subfolders.")
         case .duplicates: return t("Сравнение содержимого по SHA-256. Одна копия в каждой группе защищена.","SHA-256 content comparison. One copy in each group is protected.")
@@ -128,7 +128,7 @@ final class DiskScan {
                   v.isUbiquitousItem != true, v.isAliasFile != true, v.isPackage != true
             else { iterator.skipDescendants(); continue }
             if s.directory {
-                if root.path.hasPrefix(base.path + "/") && !root.path.hasPrefix(library.path + "/") && Protection.project(file) { iterator.skipDescendants() }
+                if root.path.hasPrefix(base.path + "/") && (!root.path.hasPrefix(library.path + "/") || root.path.hasPrefix(library.appendingPathComponent("Caches").path+"/") || root.path.hasPrefix(library.appendingPathComponent("Logs").path+"/")) && Protection.project(file) { iterator.skipDescendants() }
             } else { visit(file,s) }
         }
     }
@@ -225,6 +225,25 @@ final class DiskScan {
     }
     func scan(_ section: SectionID, folder: URL? = nil) throws {
         switch section {
+        case .quick:
+            for folder in ["Caches","Logs"] {
+                let root = library.appendingPathComponent(folder)
+                let cutoff = Date().addingTimeInterval(-30*86400)
+                for dir in children(root) where !dir.lastPathComponent.lowercased().hasPrefix("com.apple.") {
+                    try Task.checkCancellation()
+                    guard Stamp(dir)?.directory == true, !Protection.project(dir) else { continue }
+                    walk(dir) { file,stamp in
+                        guard stamp.bytes > 0, stamp.modified < cutoff, !Protection.sensitive(file) else { return }
+                        let ext = file.pathExtension.lowercased()
+                        let logs = ["log","ips","crash"].contains(ext)
+                        let gpu = folder == "Caches" && file.deletingLastPathComponent().lastPathComponent == "GPUCache"
+                            && (file.lastPathComponent.range(of:"^(data_[0-3]|f_[a-f0-9]{6})$",options:.regularExpression) != nil)
+                        guard logs || gpu || (folder == "Caches" && ["tmp","temp","cache"].contains(ext)) else { return }
+                        let title = logs ? t("Старые журналы","Old logs") : t("Временные файлы приложений","Temporary app files")
+                        add(Entry(url:file,stamp:stamp,label:title,owner:dir.lastPathComponent))
+                    }
+                }
+            }
         case .smart:
             for part in [SectionID.remnants,.ai,.junk] {
                 let child = DiskScan(root:base,excluding:excluded)
@@ -351,7 +370,8 @@ final class DiskScan {
 }
 
 @MainActor final class StorageModel: ObservableObject {
-    @Published var section: SectionID? = .smart
+    @Published var section: SectionID? = .quick
+    @Published var didMoveFiles = false
     @Published var rows = [Entry]()
     @Published var message = ""
     @Published var query = ""
@@ -390,6 +410,7 @@ final class DiskScan {
     }
     func reset() {
         worker?.cancel()
+        didMoveFiles = false
         rows = []; selected.removeAll(); location = nil; preview = nil; query = ""; message = ""; busy = false
     }
     func scan(at path:URL? = nil) {
@@ -414,7 +435,13 @@ final class DiskScan {
                 try scan.scan(section,folder:root)
                 let summary = t("Объектов: ","Items: ") + "\(scan.rows.count) · " + size(scan.rows.reduce(0){ $0 + $1.bytes }) +
                     (scan.missed > 0 ? t(" · Неполный доступ"," · Partial access") : "")
-                await self?.finish(scan.rows,summary)
+                var report = summary
+                if section == .quick {
+                    report = scan.rows.isEmpty ? t("Нет старых файлов для очистки","No old files to clean") :
+                        t("Отметьте категории. Стрелка раскрывает список файлов.","Check categories. Use the arrow to review files.")
+                    if scan.missed > 0 { report += t(" · Проверены не все папки"," · Some folders couldn’t be checked") }
+                }
+                await self?.finish(scan.rows,report)
             } catch { await self?.finish([],t("Папка недоступна или защищена. Выберите другую.","Folder unavailable or protected. Choose another.")) }
         }
     }
@@ -442,7 +469,14 @@ final class DiskScan {
         text.textContainer?.widthTracksTextView = true
         text.string = items.map(\.id).joined(separator:"\n\n")
         scroll.documentView = text
-        alert.accessoryView = scroll
+        if section == .quick {
+            let names = Set(items.map(\.label)).sorted().joined(separator:", ")
+            alert.informativeText = names + "\n" + t("Файлов: ","Files: ") + String(items.count) + " · " +
+                size(items.reduce(0){$0+$1.bytes}) + "\n\n" +
+                t("Файлы можно вернуть из Корзины в Finder.","You can restore these files from Trash in Finder.")
+        } else {
+            alert.accessoryView = scroll
+        }
         alert.addButton(withTitle:t("Отмена","Cancel")).keyEquivalent = "\r"
         let button = alert.addButton(withTitle:t("В Корзину","Move to Trash"))
         button.hasDestructiveAction = true
@@ -470,6 +504,11 @@ final class DiskScan {
         selected.removeAll()
         message = t("В Корзине: ","Moved: ") + "\(moved.count)/\(count)" +
             (moved.count < count ? t(" · Проверьте доступ и повторите поиск"," · Check permissions and rescan") : "")
+        if section == .quick {
+            didMoveFiles = !moved.isEmpty
+            if rows.isEmpty && didMoveFiles { message = t("Файлы в Корзине","Files moved to Trash") }
+            if !rows.isEmpty && didMoveFiles { message += t(" · Место освободится после очистки Корзины."," · Empty Trash to reclaim space.") }
+        }
         refresh()
     }
 }
@@ -485,28 +524,125 @@ enum PhotosShortcut {
     }
 }
 
+private struct QuickCleanup: View {
+    @ObservedObject var model: StorageModel
+    private var chosen: [Entry] { model.rows.filter { model.selected.contains($0.id) } }
+    private var groups: [String:[Entry]] { Dictionary(grouping:model.rows,by: \.label) }
+
+    var body: some View {
+        VStack(spacing:18) {
+            if model.busy || model.moving {
+                Spacer()
+                ProgressView()
+                Text(model.moving ? t("Перемещаем файлы в Корзину…","Moving files to Trash…") :
+                     t("Ищем старые временные файлы…","Looking for old temporary files…")).font(.headline)
+                if !model.moving { Button(t("Остановить","Stop")) { model.reset() } }
+                Spacer()
+            } else if model.rows.isEmpty {
+                Spacer()
+                Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:100,height:100)
+                Text(model.message.isEmpty ? t("Освободить место на Mac","Free up space on your Mac") : model.message)
+                    .font(.largeTitle.bold()).multilineTextAlignment(.center)
+                if model.message.isEmpty {
+                    Text(t("Проверим кеш приложений и журналы старше 30 дней.\nДокументы, фото и загрузки останутся на месте.",
+                           "Check app caches and logs older than 30 days.\nDocuments, photos and downloads stay untouched."))
+                        .multilineTextAlignment(.center).foregroundStyle(.secondary)
+                }
+                if model.capacity > 0 {
+                    VStack(spacing:7) {
+                        ProgressView(value:Double(max(0,model.capacity-model.free)),total:Double(model.capacity))
+                        Text(size(model.free) + t(" свободно из "," free of ") + size(model.capacity)).foregroundStyle(.secondary)
+                    }.frame(width:310).padding(.vertical,6)
+                }
+                if model.didMoveFiles {
+                    Button(t("Открыть Корзину","Open Trash")) { NSWorkspace.shared.open(home.appendingPathComponent(".Trash")) }
+                    Text(t("Место освободится после очистки Корзины в Finder.","Empty Trash in Finder to reclaim space.")).foregroundStyle(.secondary)
+                }
+                Button(model.message.isEmpty ? t("Проверить Mac","Scan Mac") : t("Проверить снова","Scan again")) {model.scan()}
+                    .controlSize(.large).buttonStyle(.borderedProminent)
+                if model.message.isEmpty { Text(t("Без вашего подтверждения ничего не удалится.","Nothing is removed without your approval.")).font(.callout).foregroundStyle(.secondary) }
+                if !model.message.isEmpty { moreSpace }
+                Spacer()
+            } else {
+                Text(t("Найдено ","Found ") + size(model.rows.reduce(0){$0+$1.bytes})).font(.largeTitle.bold())
+                Text(model.message).foregroundStyle(.secondary)
+                List {
+                    ForEach(groups.keys.sorted(),id:\.self) { name in
+                        group(name,groups[name] ?? [])
+                    }
+                }.listStyle(.inset)
+                moreSpace
+                Divider()
+                HStack {
+                    Button(t("Проверить снова","Scan again")) { model.scan() }
+                    Spacer()
+                    Text(t("Выбрано ","Selected ") + size(chosen.reduce(0){$0+$1.bytes}))
+                    Button(t("В Корзину…","Move to Trash…")) { model.confirm(chosen) }
+                        .buttonStyle(.borderedProminent).controlSize(.large).disabled(chosen.isEmpty)
+                }
+            }
+        }.frame(maxWidth:.infinity,maxHeight:.infinity).padding(28)
+    }
+    private var moreSpace: some View {
+        HStack {
+            Text(t("Нужно больше места?","Need more space?")).foregroundStyle(.secondary)
+            Button(t("Найти большие файлы","Find large files")) {model.section = .large}.buttonStyle(.link)
+            Button(t("Проверить установщики","Review installers")) {model.section = .installers}.buttonStyle(.link)
+        }
+    }
+    private func group(_ name:String,_ entries:[Entry]) -> some View {
+        let ids = Set(entries.map(\.id))
+        let count = ids.intersection(model.selected).count
+        return DisclosureGroup {
+            ForEach(entries) { file in
+                HStack {
+                    Toggle(isOn:Binding(get:{model.selected.contains(file.id)},set:{ on in
+                        if on {model.selected.insert(file.id)} else {model.selected.remove(file.id)}
+                    })) {
+                        Text((file.owner ?? "")+" · "+file.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                    }.toggleStyle(.checkbox).help(file.id)
+                    Spacer()
+                    Text(size(file.bytes)).foregroundStyle(.secondary)
+                    Button("Finder") { NSWorkspace.shared.activateFileViewerSelecting([file.url]) }.buttonStyle(.borderless)
+                }.contextMenu {
+                    Button(t("Исключить файл","Exclude file")) {model.exclude(file.url)}
+                }
+            }
+        } label: {
+            HStack {
+                Toggle(isOn:Binding(get:{count == ids.count},set:{ on in
+                    if on {model.selected.formUnion(ids)} else {model.selected.subtract(ids)}
+                })) {
+                    Text(name).font(.headline)
+                }.toggleStyle(.checkbox)
+                Spacer()
+                Text("\(count) / \(entries.count)").foregroundStyle(.secondary)
+                Text(size(entries.reduce(0){$0+$1.bytes})).monospacedDigit().frame(minWidth:90,alignment:.trailing)
+            }.padding(.vertical,9)
+        }
+    }
+}
+
 struct StorageView: View {
     @ObservedObject var model: StorageModel
     var body: some View {
-        NavigationSplitView {
-            List(selection:$model.section) {
-                links(t("Устройства","Devices"),[.physical])
-                links(t("Накопитель","Storage"),[.smart,.disk,.junk,.large,.duplicates,.photos,.installers,.empty,.trash])
-                links(t("Программы","Software"),[.apps,.ai,.remnants,.developer])
-                links(t("Настройки","Settings"),[.exclusions,.history,.login])
-            }.listStyle(.sidebar)
-            .safeAreaInset(edge:.bottom) {
-                if model.capacity > 0 {
-                    VStack(alignment:.leading,spacing:6) {
-                        ProgressView(value:Double(max(0,model.capacity-model.free)),total:Double(model.capacity))
-                        Text(size(model.free) + t(" свободно из "," free of ") + size(model.capacity)).font(.caption)
-                    }.padding()
+        VStack(spacing:0) {
+            HStack {
+                if model.section != .quick {
+                    Button { model.section = .quick } label: {Label(t("К очистке","Back to cleanup"),systemImage:"chevron.left")}
                 }
-            }.navigationSplitViewColumnWidth(min:210,ideal:225).disabled(model.moving)
-        } detail: {
+                Spacer()
+                Button(t("Клавиатура и экран","Keyboard and screen")) { model.section = .physical }
+                Menu(t("Другие инструменты","More tools")) {
+                    links(t("Файлы","Files"),[.large,.duplicates,.photos,.installers,.empty,.disk,.trash])
+                    links(t("Программы","Apps"),[.apps,.ai,.remnants,.developer,.junk,.smart])
+                    links(t("Настройки","Settings"),[.exclusions,.history,.login])
+                }.fixedSize()
+            }.padding(.horizontal,18).padding(.vertical,10).disabled(model.moving)
             if let section = model.section {
                 Group {
                     switch section {
+                    case .quick: QuickCleanup(model:model)
                     case .physical: physical
                     case .photos:
                         VStack(spacing:16) {
@@ -522,16 +658,16 @@ struct StorageView: View {
                         }
                     default: ScanResults(model:model,section:section)
                     }
-                }.navigationTitle(section.title)
+                }.frame(maxWidth:.infinity,maxHeight:.infinity).navigationTitle(section.title)
             }
         }
-        .onChange(of:model.section) { _ in model.reset() }
+        .onChange(of:model.section) { section in model.reset(); storageWindow?.title = section?.title ?? SectionID.quick.title }
         .onAppear { model.refresh() }
-        .frame(minWidth:840,minHeight:550)
+        .frame(minWidth:720,minHeight:510)
     }
     private func links(_ title:String,_ sections:[SectionID]) -> some View {
         Section(title) {
-            ForEach(sections,id:\.self) { item in Label(item.title,systemImage:item.icon).tag(item) }
+            ForEach(sections,id:\.self) { item in Button { model.section = item } label: {Label(item.title,systemImage:item.icon)} }
         }
     }
     private var physical: some View {
@@ -730,13 +866,14 @@ private struct ScanResults: View {
         window.isReleasedWhenClosed = false
         _ = NotificationCenter.default.addObserver(forName:NSWindow.willCloseNotification,object:window,queue:.main) { _ in
             Task { @MainActor in
-                if !StorageState.model.moving { StorageState.model.reset() }
+                if !StorageState.model.moving { StorageState.model.reset(); StorageState.model.section = .quick }
             }
         }
-        window.setContentSize(NSSize(width:960,height:680))
+        window.setContentSize(NSSize(width:760,height:570))
         window.center()
         storageWindow = window
     }
+    if !StorageState.model.moving { StorageState.model.section = .quick }
     StorageState.model.refresh()
     NSApp.activate(ignoringOtherApps:true)
     storageWindow?.makeKeyAndOrderFront(nil)
@@ -755,7 +892,7 @@ struct SetupView: View {
                 Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:64,height:64)
                 VStack(alignment:.leading,spacing:4) {
                     Text(t("Настройка «Чистки мака»","Set up Mac Cleanup")).font(.title2.bold())
-                    Text(t("Открывайте меню по значку рядом с часами.","Use the menu bar icon next to the clock.")).foregroundStyle(.secondary)
+                    Text(t("После настройки снова включите нужный режим.","After setup, turn on your cleaning mode again.")).foregroundStyle(.secondary)
                 }
             }
             GroupBox {
@@ -783,26 +920,11 @@ struct SetupView: View {
                     }
                 }.padding(8)
             }
-            VStack(alignment:.leading,spacing:6) {
-                Label(t("Файлы и папки","Files and folders"),systemImage:"folder").font(.headline)
-                Text(t("При сканировании macOS может запросить доступ к папке. Разрешайте только нужные папки. Без доступа результаты могут быть неполными.",
-                       "When scanning, macOS may ask to access a folder. Allow only folders you need. Otherwise some results may be missing."))
-                Button(t("Настройки файлов и папок","Files and Folders settings")) {
-                    if !NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")!) {
-                        action(3)
-                    }
-                }.buttonStyle(.link)
-            }
-            VStack(alignment:.leading,spacing:6) {
-                Label(t("Как выйти из чистки всего Mac","Exit Clean Entire Mac"),systemImage:"escape").font(.headline)
-                Text(t("Нажмите Esc, удерживайте обе ⌘ три секунды или сделайте пять правых кликов за три секунды.",
-                       "Press Esc, hold both ⌘ keys for three seconds, or right-click five times in three seconds."))
-            }
             Divider()
             HStack {
-                Text(t("Вернуться можно через меню «Настройка доступа…».","Reopen from Set Up Access… in the menu.")).font(.caption).foregroundStyle(.secondary)
+                Text(t("Настройки → Настройка доступа…","Settings → Set Up Access…")).font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button(trusted ? t("Готово","Done") : t("Продолжить без доступа","Continue without access")) {
+                Button(trusted ? t("Готово","Done") : t("Позже","Later")) {
                     setupWindow?.close()
                 }.keyboardShortcut(.defaultAction)
             }

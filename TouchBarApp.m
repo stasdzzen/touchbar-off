@@ -105,10 +105,10 @@ extern void ShowSetup(void);
     [workspaceCenter addObserver:self selector:@selector(unlockKeyboardForLifecycle:) name:NSWorkspaceSessionDidResignActiveNotification object:nil];
 
 #ifdef STORAGE_ENABLED
-    if (![defaults boolForKey:@"DidShowSetup2"]) {
+    if (![defaults boolForKey:@"DidShowCleanup21"]) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            ShowSetup();
-            [defaults setBool:YES forKey:@"DidShowSetup2"];
+            ShowStorage();
+            [defaults setBool:YES forKey:@"DidShowCleanup21"];
         });
     }
 #endif
@@ -158,7 +158,6 @@ extern void ShowSetup(void);
     NSMenuItem *storage = [self.menu addItemWithTitle:NSLocalizedString(@"Очистка диска…", nil) action:@selector(openStorage:) keyEquivalent:@""];
     storage.target = self;
     storage.image = [NSImage imageWithSystemSymbolName:@"internaldrive" accessibilityDescription:nil];
-    [self.menu addItem:NSMenuItem.separatorItem];
 #endif
     NSMenuItem *clean = [self.menu addItemWithTitle:NSLocalizedString(@"Ещё режимы чистки", nil) action:nil keyEquivalent:@""];
     clean.image = [NSImage imageWithSystemSymbolName:@"sparkles" accessibilityDescription:nil];
@@ -169,19 +168,19 @@ extern void ShowSetup(void);
         item.tag = ++mode;
         item.target = self;
     }
+    [self.menu addItem:NSMenuItem.separatorItem];
     NSString *settings = NSLocalizedString(@"Настройки", nil);
-    if (@available(macOS 14.0, *)) {
-        [self.menu addItem:[NSMenuItem sectionHeaderWithTitle:settings]];
-    } else {
-        NSMenuItem *heading = [self.menu addItemWithTitle:settings action:nil keyEquivalent:@""];
-        heading.enabled = NO;
-    }
+    NSMenuItem *settingsItem = [self.menu addItemWithTitle:settings action:nil keyEquivalent:@""];
+    settingsItem.image = [NSImage imageWithSystemSymbolName:@"gearshape" accessibilityDescription:nil];
+    NSMenu *preferences = [[NSMenu alloc] initWithTitle:settings];
+    preferences.autoenablesItems = NO;
+    settingsItem.submenu = preferences;
 #ifdef STORAGE_ENABLED
-    NSMenuItem *setup = [self.menu addItemWithTitle:NSLocalizedString(@"Настройка доступа…", nil) action:@selector(setupAction:) keyEquivalent:@""];
+    NSMenuItem *setup = [preferences addItemWithTitle:NSLocalizedString(@"Настройка доступа…", nil) action:@selector(setupAction:) keyEquivalent:@""];
     setup.image = [NSImage imageWithSystemSymbolName:@"hand.raised" accessibilityDescription:nil];
     setup.target = self;
 #endif
-    self.protectionItem = [self.menu addItemWithTitle:NSLocalizedString(@"Защита Touch Bar", nil) action:@selector(toggleProtection:) keyEquivalent:@""];
+    self.protectionItem = [preferences addItemWithTitle:NSLocalizedString(@"Защита Touch Bar", nil) action:@selector(toggleProtection:) keyEquivalent:@""];
     self.protectionItem.image = [NSImage imageWithSystemSymbolName:@"shield" accessibilityDescription:nil];
     self.protectionItem.target = self;
     self.protectionItem.toolTip = NSLocalizedString(@"Запрашивать подтверждение перед включением Touch Bar", nil);
@@ -189,25 +188,25 @@ extern void ShowSetup(void);
     self.loginItem = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Запускать при входе", nil) action:@selector(toggleLogin:) keyEquivalent:@""];
     self.loginItem.image = [NSImage imageWithSystemSymbolName:@"arrow.right.to.line" accessibilityDescription:nil];
     self.loginItem.target = self;
-    [self.menu addItem:self.loginItem];
+    [preferences addItem:self.loginItem];
     [self updateLoginItem];
-    [self.menu addItem:NSMenuItem.separatorItem];
+    [preferences addItem:NSMenuItem.separatorItem];
 
     NSMenuItem *updates = [self.menu addItemWithTitle:NSLocalizedString(@"Проверить обновления…", nil) action:@selector(checkUpdates:) keyEquivalent:@""];
     updates.image = [NSImage imageWithSystemSymbolName:@"arrow.triangle.2.circlepath" accessibilityDescription:nil];
     updates.target = self;
     self.updateItem = updates;
-    self.resetItem = [self.menu addItemWithTitle:NSLocalizedString(@"Сбросить настройки…", nil) action:@selector(resetSettings:) keyEquivalent:@""];
+    self.resetItem = [preferences addItemWithTitle:NSLocalizedString(@"Сбросить настройки…", nil) action:@selector(resetSettings:) keyEquivalent:@""];
     self.resetItem.image = [NSImage imageWithSystemSymbolName:@"arrow.counterclockwise" accessibilityDescription:nil];
     self.resetItem.target = self;
-    self.removeItem = [self.menu addItemWithTitle:NSLocalizedString(@"Удалить приложение…", nil) action:@selector(uninstall:) keyEquivalent:@""];
+    self.removeItem = [preferences addItemWithTitle:NSLocalizedString(@"Удалить приложение…", nil) action:@selector(uninstall:) keyEquivalent:@""];
     self.removeItem.image = [NSImage imageWithSystemSymbolName:@"trash" accessibilityDescription:nil];
     self.removeItem.target = self;
-    [self.menu addItem:NSMenuItem.separatorItem];
+    [preferences addItem:NSMenuItem.separatorItem];
     NSMenuItem *website = [[NSMenuItem alloc] initWithTitle:@"Dzzen.com" action:@selector(openWebsite:) keyEquivalent:@""];
     website.image = [NSImage imageWithSystemSymbolName:@"arrow.up.right.square" accessibilityDescription:nil];
     website.target = self;
-    [self.menu addItem:website];
+    [preferences addItem:website];
     [self.menu addItem:NSMenuItem.separatorItem];
     NSMenuItem *quit = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Закрыть приложение", nil) action:@selector(quit:) keyEquivalent:@"q"];
     quit.image = [NSImage imageWithSystemSymbolName:@"power" accessibilityDescription:nil];
@@ -432,6 +431,9 @@ extern void ShowSetup(void);
     [self.menu cancelTracking];
     [NSApp activateIgnoringOtherApps:YES];
     BOOL denied = !self.keyboardLock.hasAccessibility;
+#ifdef STORAGE_ENABLED
+    if (denied) { ShowSetup(); return; }
+#endif
     NSAlert *alert = [NSAlert new];
     alert.messageText = NSLocalizedString(@"Клавиатура не заблокирована", nil);
     NSString *reason = denied ?

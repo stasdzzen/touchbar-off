@@ -25,8 +25,8 @@ cat > "$feed" <<XML
       <sparkle:version>$build</sparkle:version>
       <sparkle:shortVersionString>$version</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-      <description xml:lang="en" sparkle:descriptionFormat="plain-text">Setup now checks Accessibility. Disk Cleanup adds local scans for large files, duplicates, caches and app data. If Accessibility is already on but cleaning fails, choose Restore Access… and grant access again.</description>
-      <description xml:lang="ru" sparkle:descriptionFormat="plain-text">При первом запуске проверьте доступ. В разделе «Очистка диска» можно найти большие файлы, дубликаты, кеши и остатки приложений. Если доступ включён, а чистка не работает, нажмите «Восстановить доступ…» и разрешите доступ заново.</description>
+      <description xml:lang="en" sparkle:descriptionFormat="plain-text">Start with Scan Mac, select categories and confirm moving files to Trash. Find advanced features under More tools.</description>
+      <description xml:lang="ru" sparkle:descriptionFormat="plain-text">Нажмите «Проверить Mac», отметьте категории и подтвердите перемещение файлов в Корзину. Дополнительные функции собраны в меню «Другие инструменты».</description>
       <enclosure url="https://github.com/stasdzzen/touchbar-off/releases/download/v$version/$archive" sparkle:edSignature="$signature" length="$length" type="application/octet-stream"/>
     </item>
   </channel>

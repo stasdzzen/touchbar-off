@@ -31,34 +31,34 @@ plutil -replace CFBundleName -string UpdateTest "$plist"
 plutil -replace CFBundleDisplayName -string UpdateTest "$plist"
 plutil -replace SUFeedURL -string "$base/appcast.xml" "$plist"
 plutil -replace SUPublicEDKey -string "$(cat "$work/public")" "$plist"
-plutil -replace CFBundleVersion -string 14 "$plist"
-plutil -replace CFBundleShortVersionString -string 2.0.0 "$plist"
+plutil -replace CFBundleVersion -string 15 "$plist"
+plutil -replace CFBundleShortVersionString -string 2.0.1 "$plist"
 codesign --force --sign - "$app"
 ditto -c -k --norsrc --noextattr --noqtn --keepParent "$app" "$work/web/test.zip"
 sig=$(build/sparkle/bin/sign_update -f "$work/test.key" "$work/web/test.zip")
 cat > "$work/web/appcast.xml" <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><title>Test</title><item>
-<title>Test 2.0.0</title><sparkle:version>14</sparkle:version><sparkle:shortVersionString>2.0.0</sparkle:shortVersionString>
+<title>Test 2.0.1</title><sparkle:version>15</sparkle:version><sparkle:shortVersionString>2.0.1</sparkle:shortVersionString>
 <description sparkle:descriptionFormat="plain-text">Local installation test</description>
 <enclosure url="$base/test.zip" type="application/octet-stream" $sig/>
 </item></channel></rss>
 XML
 build/sparkle/bin/sign_update -f "$work/test.key" "$work/web/appcast.xml"
 plutil -replace CFBundleIdentifier -string "local.maccleanup.test.$(basename "$work")" "$plist"
-plutil -replace CFBundleVersion -string 12 "$plist"
-plutil -replace CFBundleShortVersionString -string 1.6.2 "$plist"
+plutil -replace CFBundleVersion -string 14 "$plist"
+plutil -replace CFBundleShortVersionString -string 2.0.0 "$plist"
 codesign --force --sign - "$app"
 kill -0 "$server"
 "$app/Contents/MacOS/TouchBarApp" >"$work/app.log" 2>&1 &
 pid=$!
 for i in $(seq 1 50); do
     if [ -f "$work/restarted" ]; then
-        test "$(cat "$work/restarted")" = 14
-        test "$(plutil -extract CFBundleVersion raw "$plist")" = 14
+        test "$(cat "$work/restarted")" = 15
+        test "$(plutil -extract CFBundleVersion raw "$plist")" = 15
         test "$(plutil -extract CFBundleIdentifier raw "$plist")" = "local.maccleanup.test.$(basename "$work")"
         codesign --verify --deep --strict "$app"
-        echo "OK: Sparkle 12 -> 14, signed download, installation, relaunch"
+        echo "OK: Sparkle 14 -> 15, signed download, installation, relaunch"
         exit 0
     fi
     sleep 1

@@ -76,6 +76,18 @@ import Cocoa
         precondition(blocked.rows.contains{$0.id == unknown.path && $0.protected})
         do { try blocked.move(junk.rows[0]); fatalError("excluded path moved") } catch {}
         let downloads = try file("Downloads/installer.dmg")
+        let temporary = try file("Library/Caches/Example/stale.tmp")
+        let log = try file("Library/Logs/Example/stale.log")
+        _ = try file("Library/Caches/Example/fresh.tmp")
+        for url in [temporary, log] {
+            try fm.setAttributes([.modificationDate:Date(timeIntervalSince1970:0)],ofItemAtPath:url.path)
+        }
+        let quick = DiskScan(root:root)
+        try quick.scan(.quick)
+        precondition(Set(quick.rows.map(\.id)) == [old.path,temporary.path,log.path])
+        let quickExcluded = DiskScan(root:root,excluding:[old.path,temporary.path,log.deletingLastPathComponent().path])
+        try quickExcluded.scan(.quick)
+        precondition(quickExcluded.rows.isEmpty)
         let installer = DiskScan(root:root)
         try installer.scan(.installers)
         precondition(installer.rows.map(\.id) == [downloads.path])
