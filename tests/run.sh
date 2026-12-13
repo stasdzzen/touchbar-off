@@ -9,6 +9,7 @@ xcrun clang -Fbuild/sparkle -framework Sparkle -Wl,-rpath,"$PWD/build/sparkle" -
 test_bundle="build/tests/MenuTests.app/Contents"
 mkdir -p "$test_bundle/MacOS" "$test_bundle/Resources"
 cp build/tests/test-menu "$test_bundle/MacOS/"
+cp assets/mac-cleanup.png "$test_bundle/Resources/AppIcon.png"
 cp -R en.lproj ru.lproj "$test_bundle/Resources/"
 plutil -lint en.lproj/*.strings ru.lproj/*.strings
 plutil -replace CFBundleIdentifier -string local.maccleanup.menutests -o "$test_bundle/Info.plist" Info.plist

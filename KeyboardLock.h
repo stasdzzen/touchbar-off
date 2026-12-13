@@ -5,7 +5,8 @@ typedef CGEventRef (^TBKeyboardEventHandler)(CGEventType type, CGEventRef event)
 
 // Тесты подставляют backend: реальное разрешение и event tap не вызываются.
 @protocol TBKeyboardBackend <NSObject>
-- (BOOL)requestAccessibility;
+- (BOOL)hasAccessibility;
+@property (nonatomic, readonly, copy) NSString *failureStage;
 - (BOOL)startWithHandler:(TBKeyboardEventHandler)handler;
 - (BOOL)isEnabled;
 - (void)stop;
@@ -14,6 +15,8 @@ typedef CGEventRef (^TBKeyboardEventHandler)(CGEventType type, CGEventRef event)
 @interface TBKeyboardLock : NSObject
 @property (nonatomic, readonly, getter=isLocked) BOOL locked;
 @property (nonatomic, readonly, copy) NSString *status;
+@property (nonatomic, readonly) BOOL hasAccessibility;
+@property (nonatomic, readonly, copy) NSString *failureStage;
 @property (nonatomic, copy) void (^stateChanged)(void);
 @property (nonatomic, copy) void (^screenEscape)(void);
 - (instancetype)initWithBackend:(id<TBKeyboardBackend>)backend;

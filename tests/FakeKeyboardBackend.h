@@ -12,7 +12,8 @@
 @property (copy) TBKeyboardEventHandler handler;
 @end
 @implementation FakeKeyboardBackend
-- (BOOL)requestAccessibility { self.permissionCalls++; return self.permission; }
+- (BOOL)hasAccessibility { self.permissionCalls++; return self.permission; }
+- (NSString *)failureStage { return self.create ? @"enable" : @"create"; }
 - (BOOL)startWithHandler:(TBKeyboardEventHandler)handler {
     self.startCalls++;
     self.handler = handler;

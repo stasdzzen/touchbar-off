@@ -51,3 +51,9 @@
 "Сейчас установлена версия %@. После обновления приложение перезапустится." = "Version %@ is installed. Mac Cleanup will restart after updating.";
 "Обновить" = "Update";
 "Позже" = "Later";
+"Нужен доступ" = "Access required";
+"macOS не подтвердила доступ для этой копии. В разделе «Универсальный доступ» добавьте Mac Cleanup.app из «Программ» кнопкой «+» и разрешите доступ. Затем откройте меню снова." = "macOS has not granted access to this copy. In Accessibility, use + to add Mac Cleanup.app from Applications and allow access. Then reopen the menu.";
+"Универсальный доступ есть, но macOS не включила блокировку. Клавиши работают. Скопируйте диагностику, если ошибка повторяется." = "Accessibility access is granted, but macOS could not lock the keyboard. Typing is still enabled. Copy diagnostics if this happens again.";
+"Скопировать диагностику" = "Copy Diagnostics";
+"Открыть настройки" = "Open Settings";
+"Настройки" = "Settings";

@@ -65,6 +65,10 @@ static void StableGeometry(AppDelegate *app, NSSize size, NSArray<NSValue *> *fr
         if (item.view) assert(item.title.length == 0);
     }
     for (TBToggleRow *row in @[app.panelRow, app.keyboardRow, app.screenRow]) {
+        assert(NSMaxX(row.label.frame) <= NSMinX(row.control.frame));
+        assert(NSMaxX(row.detail.frame) <= NSMinX(row.control.frame));
+        assert(NSMaxX(row.control.frame) <= NSWidth(row.bounds));
+        assert([row.control.accessibilityLabel isEqualToString:row.label.stringValue]);
         NSSize text = [row.detail.stringValue sizeWithAttributes:@{NSFontAttributeName: row.detail.font}];
         assert(text.width <= NSWidth(row.detail.bounds) - 4);
     }
@@ -89,27 +93,26 @@ static void Render(NSString *appearanceName, NSString *suffix, BOOL enabled, BOO
     app.enabled = enabled;
     [app createMenu];
     if (locked) assert([app.keyboardLock lock]);
-    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 192)
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 200)
         styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
     window.releasedWhenClosed = NO;
-    MenuPreview *preview = [[MenuPreview alloc] initWithFrame:NSMakeRect(0, 0, 320, 192)];
+    MenuPreview *preview = [[MenuPreview alloc] initWithFrame:NSMakeRect(0, 0, 320, 200)];
     window.contentView = preview;
     window.appearance = [NSAppearance appearanceNamed:appearanceName];
-    // NSMenu задаёт frame своих views при смене window. Сначала отсоединяем.
-    for (NSMenuItem *item in app.menu.itemArray) if (item.view) item.view = nil;
-    [preview addSubview:app.panelRow];
-    [preview addSubview:app.keyboardRow];
-    [preview addSubview:app.screenRow];
-    app.screenRow.frame = NSMakeRect(0, 0, 320, 64);
-    app.panelRow.frame = NSMakeRect(0, 128, 320, 64);
-    app.keyboardRow.frame = NSMakeRect(0, 64, 320, 64);
+    NSMenuItem *modes = app.menu.itemArray.firstObject;
+    NSView *surface = modes.view;
+    assert([surface isKindOfClass:TBMenuSurface.class]);
+    modes.view = nil;
+    surface.frame = preview.bounds;
+    [preview addSubview:surface];
     [window.appearance performAsCurrentDrawingAppearance:^{
         [preview layoutSubtreeIfNeeded];
         NSBitmapImageRep *bitmap = [preview bitmapImageRepForCachingDisplayInRect:preview.bounds];
         assert(bitmap);
         [preview cacheDisplayInRect:preview.bounds toBitmapImageRep:bitmap];
-        assert(NSEqualRects(app.panelRow.frame, NSMakeRect(0, 128, 320, 64)));
-        assert(NSEqualRects(app.keyboardRow.frame, NSMakeRect(0, 64, 320, 64)));
+        assert(NSEqualRects(app.panelRow.frame, NSMakeRect(0, 104, 304, 52)));
+        assert(NSEqualRects(app.keyboardRow.frame, NSMakeRect(0, 52, 304, 52)));
+        assert(NSEqualRects(app.screenRow.frame, NSMakeRect(0, 0, 304, 52)));
         NSString *file = [NSString stringWithFormat:@"build/tests/menu-%@-%@.png", suffix, locked ? @"on" : @"off"];
         assert([[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:file atomically:YES]);
     }];
@@ -135,6 +138,13 @@ int main(void) { @autoreleasepool {
         assert([NSLocalizedString(@"Чистка экрана", nil) isEqualToString:(english ? @"Clean Screen" : @"Чистка экрана")]);
         NSLog(@"%@ / %@", name, NSLocalizedString(@"Чистка экрана", nil));
     }
+    NSUserDefaults *isolated = [[NSUserDefaults alloc] initWithSuiteName:@"local.maccleanup.tests.migration"];
+    [isolated removeObjectForKey:@"TouchBarEnabled"];
+    [isolated setBool:NO forKey:@"ConfirmTouchBarOn"];
+    ImportPanelSettings(isolated, @{@"TouchBarEnabled":@YES, @"ConfirmTouchBarOn":@YES, @"Locked":@YES});
+    assert([isolated boolForKey:@"TouchBarEnabled"] && ![isolated boolForKey:@"ConfirmTouchBarOn"]);
+    assert(![isolated objectForKey:@"Locked"]);
+    [isolated removePersistentDomainForName:@"local.maccleanup.tests.migration"];
     id previous = [defaults objectForKey:@"TouchBarEnabled"];
     FakeKeyboardBackend *backend = [FakeKeyboardBackend new];
     backend.permission = backend.create = backend.enableOnStart = YES;
@@ -145,7 +155,15 @@ int main(void) { @autoreleasepool {
     panel.displayID = 3;
     app.brightnessClient = panel;
     [app createMenu];
-    assert(backend.permissionCalls == 0 && backend.startCalls == 0);
+    assert(backend.permissionCalls > 0 && backend.startCalls == 0);
+    backend.permission = NO;
+    [app menuNeedsUpdate:app.menu];
+    assert([app.keyboardRow.detail.stringValue isEqualToString:NSLocalizedString(@"Нужен доступ", nil)]);
+    assert([app.screenRow.detail.stringValue isEqualToString:app.keyboardRow.detail.stringValue]);
+    backend.permission = YES;
+    [app applicationDidBecomeActive:[NSNotification notificationWithName:NSApplicationDidBecomeActiveNotification object:nil]];
+    assert([app.keyboardRow.detail.stringValue isEqualToString:NSLocalizedString(@"Клавиши работают", nil)]);
+    assert(backend.startCalls == 0);
     [app.menu update];
     NSSize size = app.menu.size;
     NSArray<NSValue *> *frames = Frames(app);
@@ -194,6 +212,10 @@ int main(void) { @autoreleasepool {
         app.keyboardToggle.state = NSControlStateValueOn;
         [app toggleKeyboard:app.keyboardToggle];
         assert(!app.keyboardLock.isLocked && app.keyboardToggle.state == NSControlStateValueOff);
+        NSString *stage = @[@"accessibility", @"create", @"enable"][failure];
+        assert([app.keyboardLock.failureStage isEqualToString:stage]);
+        assert([app.cleaningDiagnostic containsString:stage]);
+        assert([app.cleaningDiagnostic containsString:failure ? @"AX=yes" : @"AX=no"]);
         StableGeometry(app, size, frames);
     }
     assert(app.keyboardErrors == 3);

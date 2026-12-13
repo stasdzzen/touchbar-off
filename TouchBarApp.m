@@ -15,50 +15,7 @@
 - (BOOL)turnOn;
 @end
 
-// Постоянная геометрия: изменение состояния меняет текст, но не размер меню.
-@interface TBToggleRow : NSView
-@property NSSwitch *control;
-@property NSTextField *label;
-@property NSTextField *detail;
-- (instancetype)initWithTitle:(NSString *)title symbol:(NSString *)symbol color:(NSColor *)color target:(id)target action:(SEL)action;
-@end
-
-@implementation TBToggleRow
-- (instancetype)initWithTitle:(NSString *)title symbol:(NSString *)symbol color:(NSColor *)color target:(id)target action:(SEL)action {
-    if ((self = [super initWithFrame:NSMakeRect(0, 0, 320, 64)])) {
-        NSImageView *icon = [[NSImageView alloc] initWithFrame:NSMakeRect(15, 15, 34, 34)];
-        icon.wantsLayer = YES;
-        icon.layer.cornerRadius = 10;
-        icon.contentTintColor = NSColor.whiteColor;
-        icon.layer.backgroundColor = color.CGColor;
-        icon.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
-        icon.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:16 weight:NSFontWeightMedium];
-        [self addSubview:icon];
-
-        _control = [NSSwitch new];
-        [_control sizeToFit];
-        _control.frameOrigin = NSMakePoint(304 - NSWidth(_control.frame), floor((64 - NSHeight(_control.frame)) / 2));
-        _control.autoresizingMask = NSViewMinXMargin;
-        _control.target = target;
-        _control.action = action;
-        _control.accessibilityLabel = title;
-        [self addSubview:_control];
-        _label = [NSTextField labelWithString:title];
-        _label.frame = NSMakeRect(59, 33, 187, 19);
-        _label.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
-        _label.textColor = NSColor.labelColor;
-        _label.lineBreakMode = NSLineBreakByTruncatingTail;
-        [self addSubview:_label];
-        _detail = [NSTextField labelWithString:@""];
-        _detail.frame = NSMakeRect(59, 13, 187, 17);
-        _detail.font = [NSFont systemFontOfSize:12];
-        _detail.textColor = NSColor.secondaryLabelColor;
-        _detail.lineBreakMode = NSLineBreakByTruncatingTail;
-        [self addSubview:_detail];
-    }
-    return self;
-}
-@end
+#import "MenuDesign.h"
 
 @interface AppDelegate : NSObject <NSApplicationDelegate, NSMenuDelegate>
 @property NSStatusItem *statusItem;
@@ -83,9 +40,21 @@
 @property SMAppService *loginService;
 @end
 
+static void ImportPanelSettings(NSUserDefaults *defaults, NSDictionary *previous) {
+    for (NSString *key in @[@"TouchBarEnabled", @"ConfirmTouchBarOn"]) {
+        if (![defaults objectForKey:key] && [previous[key] isKindOfClass:NSNumber.class])
+            [defaults setBool:[previous[key] boolValue] forKey:key];
+    }
+}
+
 @implementation AppDelegate
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if (![defaults boolForKey:@"ImportedPanelSettings161"]) {
+        ImportPanelSettings(defaults, [defaults persistentDomainForName:@"local.touchbaroff.menubar"]);
+        [defaults setBool:YES forKey:@"ImportedPanelSettings161"];
+    }
     // По умолчанию сохраняем выбранное владельцем гашение панели.
     self.enabled = [[NSUserDefaults standardUserDefaults] boolForKey:@"TouchBarEnabled"];
     self.statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSSquareStatusItemLength];
@@ -133,44 +102,38 @@
     self.menu = [NSMenu new];
     self.menu.autoenablesItems = NO;
     self.menu.delegate = self;
-    self.menu.minimumWidth = 340; // Запас под колонку галочек AppKit.
-
-    NSString *name = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"] ?: @"Mac Cleanup";
-    NSMenuItem *heading = [self.menu addItemWithTitle:name action:nil keyEquivalent:@""];
-    heading.enabled = NO;
-    heading.image = [NSBundle.mainBundle imageForResource:@"AppIcon"];
-    heading.image.size = NSMakeSize(20, 20);
-
-    self.panelRow = [[TBToggleRow alloc] initWithTitle:@"Touch Bar" symbol:@"power" color:NSColor.systemIndigoColor target:self action:@selector(togglePanel:)];
+    self.panelRow = [[TBToggleRow alloc] initWithTitle:@"Touch Bar" symbol:@"power" target:self action:@selector(togglePanel:)];
     self.toggle = self.panelRow.control;
-    NSMenuItem *control = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
-    control.view = self.panelRow;
-    [self.menu addItem:control];
-
-    self.keyboardRow = [[TBToggleRow alloc] initWithTitle:NSLocalizedString(@"Чистка клавиатуры", nil) symbol:@"keyboard" color:[NSColor colorWithSRGBRed:0 green:0.53 blue:0.55 alpha:1] target:self action:@selector(toggleKeyboard:)];
+    self.keyboardRow = [[TBToggleRow alloc] initWithTitle:NSLocalizedString(@"Чистка клавиатуры", nil) symbol:@"keyboard" target:self action:@selector(toggleKeyboard:)];
     self.keyboardToggle = self.keyboardRow.control;
-    NSMenuItem *keyboardControl = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
-    keyboardControl.view = self.keyboardRow;
-    [self.menu addItem:keyboardControl];
     if (!self.keyboardLock) self.keyboardLock = [TBKeyboardLock new];
     __weak AppDelegate *weakSelf = self;
     self.keyboardLock.stateChanged = ^{ [weakSelf updateKeyboardUI]; };
 
     self.screenRow = [[TBToggleRow alloc] initWithTitle:NSLocalizedString(@"Чистка экрана", nil)
-        symbol:@"display" color:NSColor.systemBlueColor target:self action:@selector(toggleScreen:)];
+        symbol:@"display" target:self action:@selector(toggleScreen:)];
     self.screenRow.detail.stringValue = NSLocalizedString(@"Выход по Esc или мышью", nil);
     self.screenRow.control.accessibilityHelp = self.screenRow.detail.stringValue;
     self.screenRow.control.toolTip = NSLocalizedString(@"Чёрный экран и блокировка всех клавиатур. Двигайте мышью, чтобы увидеть кнопку выхода.", nil);
-    NSMenuItem *screen = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
-    screen.view = self.screenRow;
-    [self.menu addItem:screen];
+    NSMenuItem *modes = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
+    modes.view = [[TBMenuSurface alloc] initWithRows:@[self.panelRow, self.keyboardRow, self.screenRow]];
+    [self.menu addItem:modes];
 
     [self.menu addItem:NSMenuItem.separatorItem];
+    NSString *settings = NSLocalizedString(@"Настройки", nil);
+    if (@available(macOS 14.0, *)) {
+        [self.menu addItem:[NSMenuItem sectionHeaderWithTitle:settings]];
+    } else {
+        NSMenuItem *heading = [self.menu addItemWithTitle:settings action:nil keyEquivalent:@""];
+        heading.enabled = NO;
+    }
     self.protectionItem = [self.menu addItemWithTitle:NSLocalizedString(@"Защита Touch Bar", nil) action:@selector(toggleProtection:) keyEquivalent:@""];
+    self.protectionItem.image = [NSImage imageWithSystemSymbolName:@"shield" accessibilityDescription:nil];
     self.protectionItem.target = self;
     self.protectionItem.toolTip = NSLocalizedString(@"Запрашивать подтверждение перед включением Touch Bar", nil);
     self.protectionItem.state = [NSUserDefaults.standardUserDefaults boolForKey:@"ConfirmTouchBarOn"] ? NSControlStateValueOn : NSControlStateValueOff;
     self.loginItem = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Запускать при входе", nil) action:@selector(toggleLogin:) keyEquivalent:@""];
+    self.loginItem.image = [NSImage imageWithSystemSymbolName:@"arrow.right.to.line" accessibilityDescription:nil];
     self.loginItem.target = self;
     [self.menu addItem:self.loginItem];
     [self updateLoginItem];
@@ -184,6 +147,7 @@
     website.image = [NSImage imageWithSystemSymbolName:@"arrow.up.right.square" accessibilityDescription:nil];
     website.target = self;
     [self.menu addItem:website];
+    [self.menu addItem:NSMenuItem.separatorItem];
     NSMenuItem *quit = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Закрыть приложение", nil) action:@selector(quit:) keyEquivalent:@"q"];
     quit.image = [NSImage imageWithSystemSymbolName:@"power" accessibilityDescription:nil];
     quit.target = self;
@@ -255,7 +219,11 @@
     if (!locked && self.windows.count) [self finishCleaning:nil];
     self.updateItem.enabled = !locked;
     self.keyboardToggle.state = locked ? NSControlStateValueOn : NSControlStateValueOff;
-    self.keyboardRow.detail.stringValue = locked ? NSLocalizedString(@"Заблокирована", nil) : NSLocalizedString(@"Клавиши работают", nil);
+    BOOL allowed = self.keyboardLock.hasAccessibility;
+    self.keyboardRow.detail.stringValue = locked ? NSLocalizedString(@"Заблокирована", nil) :
+        (allowed ? NSLocalizedString(@"Клавиши работают", nil) : NSLocalizedString(@"Нужен доступ", nil));
+    self.screenRow.detail.stringValue = allowed ? NSLocalizedString(@"Выход по Esc или мышью", nil) :
+        NSLocalizedString(@"Нужен доступ", nil);
     self.keyboardToggle.accessibilityHelp = NSLocalizedString(@"Выключите трекпадом или мышью, чтобы снова печатать.", nil);
     self.keyboardRow.detail.toolTip = self.keyboardLock.status;
     self.keyboardToggle.toolTip = self.keyboardLock.status;
@@ -329,6 +297,11 @@
     [self updateKeyboardUI];
 }
 
+- (void)applicationDidBecomeActive:(NSNotification *)notification {
+    (void)notification;
+    [self updateKeyboardUI];
+}
+
 - (void)toggleKeyboard:(id)sender {
     (void)sender;
     if (self.keyboardToggle.state == NSControlStateValueOff) [self.keyboardLock unlock];
@@ -336,15 +309,35 @@
     [self updateKeyboardUI];
 }
 
+- (NSString *)cleaningDiagnostic {
+    NSBundle *bundle = NSBundle.mainBundle;
+    return [NSString stringWithFormat:@"%@ %@ · %@ · AX=%@ · stage=%@",
+        bundle.bundleIdentifier, [bundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],
+        NSProcessInfo.processInfo.operatingSystemVersionString, self.keyboardLock.hasAccessibility ? @"yes" : @"no",
+        self.keyboardLock.failureStage ?: @"unknown"];
+}
+
 - (void)showKeyboardError:(NSString *)message {
     [self.menu cancelTracking];
     [NSApp activateIgnoringOtherApps:YES];
+    BOOL denied = !self.keyboardLock.hasAccessibility;
     NSAlert *alert = [NSAlert new];
     alert.messageText = NSLocalizedString(@"Клавиатура не заблокирована", nil);
-    alert.informativeText = [message stringByAppendingString:
-        NSLocalizedString(@".\n\nПроверьте разрешение для «Чистки мака» в разделе «Системные настройки → Конфиденциальность и безопасность → Универсальный доступ». Затем повторите попытку.", nil)];
+    NSString *reason = denied ?
+        NSLocalizedString(@"macOS не подтвердила доступ для этой копии. В разделе «Универсальный доступ» добавьте Mac Cleanup.app из «Программ» кнопкой «+» и разрешите доступ. Затем откройте меню снова.", nil) :
+        NSLocalizedString(@"Универсальный доступ есть, но macOS не включила блокировку. Клавиши работают. Скопируйте диагностику, если ошибка повторяется.", nil);
+    alert.informativeText = [NSString stringWithFormat:@"%@\n\n%@", reason, self.cleaningDiagnostic];
     [alert addButtonWithTitle:NSLocalizedString(@"Понятно", nil)];
-    [alert runModal];
+    [alert addButtonWithTitle:NSLocalizedString(@"Скопировать диагностику", nil)];
+    if (denied) [alert addButtonWithTitle:NSLocalizedString(@"Открыть настройки", nil)];
+    NSModalResponse result = alert.runModal;
+    if (result == NSAlertThirdButtonReturn && denied) {
+        NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"];
+        [NSWorkspace.sharedWorkspace openURL:url];
+    } else if (result == NSAlertSecondButtonReturn) {
+        [NSPasteboard.generalPasteboard clearContents];
+        [NSPasteboard.generalPasteboard setString:self.cleaningDiagnostic forType:NSPasteboardTypeString];
+    }
 }
 
 - (void)unlockKeyboardForLifecycle:(NSNotification *)notification {
@@ -399,6 +392,7 @@
     if (self.windows.count || !frames.count) return;
     self.restoreKeyboardLock = self.keyboardLock.isLocked;
     if (!self.restoreKeyboardLock && ![self.keyboardLock lock]) {
+        self.screenRow.control.state = NSControlStateValueOff;
         [self showKeyboardError:self.keyboardLock.status];
         return;
     }

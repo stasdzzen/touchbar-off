@@ -24,6 +24,7 @@ static BOOL TBPointerEvent(CGEventType type) {
 @interface TBKeyboardLock ()
 @property (nonatomic) id<TBKeyboardBackend> backend;
 @property (nonatomic, readwrite, copy) NSString *status;
+@property (nonatomic, readwrite, copy) NSString *failureStage;
 @end
 
 @implementation TBKeyboardLock {
@@ -39,6 +40,7 @@ static BOOL TBPointerEvent(CGEventType type) {
     }
     return self;
 }
+- (BOOL)hasAccessibility { return self.backend.hasAccessibility; }
 - (BOOL)isLocked {
     if (_locked && ![self.backend isEnabled]) {
         [self unlockWithStatus:NSLocalizedString(@"Клавиатура доступна: перехват отключён macOS", nil)];
@@ -50,8 +52,9 @@ static BOOL TBPointerEvent(CGEventType type) {
 }
 - (BOOL)lock {
     if (self.isLocked) return YES;
-    // Запрос вызывается исключительно из действия кнопки, а не при запуске.
-    if (![self.backend requestAccessibility]) {
+    self.failureStage = nil;
+    if (!self.hasAccessibility) {
+        self.failureStage = @"accessibility";
         [self unlockWithStatus:NSLocalizedString(@"Клавиатура доступна: разрешите Универсальный доступ и нажмите снова", nil)];
         return NO;
     }
@@ -61,6 +64,7 @@ static BOOL TBPointerEvent(CGEventType type) {
         return owner ? [owner handleEvent:event type:type] : event;
     }];
     if (!started || ![self.backend isEnabled]) {
+        self.failureStage = self.backend.failureStage ?: @"enable";
         [self unlockWithStatus:NSLocalizedString(@"Клавиатура доступна: macOS не включила перехват", nil)];
         return NO;
     }
@@ -118,6 +122,7 @@ static BOOL TBPointerEvent(CGEventType type) {
 
 @interface TBSystemKeyboardBackend ()
 @property (nonatomic, copy) TBKeyboardEventHandler handler;
+@property (nonatomic, copy) NSString *failureStage;
 @end
 
 @implementation TBSystemKeyboardBackend {
@@ -131,10 +136,7 @@ static CGEventRef TBKeyboardCallback(CGEventTapProxy proxy, CGEventType type, CG
     TBKeyboardEventHandler handler = backend.handler;
     return handler ? handler(type, event) : event;
 }
-- (BOOL)requestAccessibility {
-    NSDictionary *options = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES};
-    return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
-}
+- (BOOL)hasAccessibility { return AXIsProcessTrusted(); }
 - (BOOL)hasEventMask:(CGEventMask)mask {
     // CoreGraphics может убрать клавиатурные bits из маски при отказе доступа,
     // оставив активный mouse tap. Не выдаём такой результат за блокировку.
@@ -147,8 +149,8 @@ static CGEventRef TBKeyboardCallback(CGEventTapProxy proxy, CGEventType type, CG
     if (CGGetEventTapList(capacity, list, &count) == kCGErrorSuccess) {
         for (uint32_t index = 0; index < MIN(count, capacity); index++) {
             CGEventTapInformation info = list[index];
-            // В этом процессе есть только один наш HID tap.
-            if (info.tappingProcess == getpid() && info.tapPoint == kCGHIDEventTap &&
+            // В этом процессе есть только один наш session tap.
+            if (info.tappingProcess == getpid() && info.tapPoint == kCGSessionEventTap &&
                 info.options == kCGEventTapOptionDefault && info.enabled &&
                 (info.eventsOfInterest & mask) == mask) { found = YES; break; }
         }
@@ -164,17 +166,23 @@ static CGEventRef TBKeyboardCallback(CGEventTapProxy proxy, CGEventType type, CG
     for (CGEventType type = kCGEventLeftMouseDown; type <= kCGEventOtherMouseDragged; type++) {
         if (TBPointerEvent(type)) mask |= CGEventMaskBit(type);
     }
-    // Один активный HID tap; fallback на более поздний session tap отсутствует.
-    _tap = CGEventTapCreate(kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
+    // Фильтр работает только в текущей пользовательской сессии.
+    self.failureStage = @"create";
+    _tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
                            mask, TBKeyboardCallback, (__bridge void *)self);
     if (!_tap) { [self stop]; return NO; }
+    self.failureStage = @"source";
     _source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, _tap, 0);
     if (!_source) { [self stop]; return NO; }
     // Меню AppKit работает в tracking mode: фильтр остаётся активен внутри меню.
     CFRunLoopAddCommonMode(CFRunLoopGetMain(), (__bridge CFStringRef)NSEventTrackingRunLoopMode);
     CFRunLoopAddSource(CFRunLoopGetMain(), _source, kCFRunLoopCommonModes);
     CGEventTapEnable(_tap, true);
-    if (![self isEnabled] || !AXIsProcessTrusted() || ![self hasEventMask:mask]) {
+    if (![self isEnabled]) self.failureStage = @"enable";
+    else if (!self.hasAccessibility) self.failureStage = @"accessibility";
+    else if (![self hasEventMask:mask]) self.failureStage = @"mask";
+    else self.failureStage = nil;
+    if (self.failureStage) {
         [self stop];
         return NO;
     }

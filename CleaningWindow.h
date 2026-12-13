@@ -18,6 +18,11 @@
         self.acceptsMouseMovedEvents = YES;
         self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
         _finish = [NSButton buttonWithTitle:NSLocalizedString(@"Завершить чистку", nil) target:target action:@selector(finishCleaning:)];
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
+        if (@available(macOS 26.0, *)) _finish.bezelStyle = NSBezelStyleGlass;
+#endif
+        _finish.image = [NSImage imageWithSystemSymbolName:@"checkmark.circle" accessibilityDescription:nil];
+        _finish.imagePosition = NSImageLeading;
         _finish.controlSize = NSControlSizeLarge;
         [_finish sizeToFit];
         _finish.frameOrigin = NSMakePoint(floor((NSWidth(rect) - NSWidth(_finish.frame))/2), 60);

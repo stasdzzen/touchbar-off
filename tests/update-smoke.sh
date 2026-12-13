@@ -45,6 +45,7 @@ cat > "$work/web/appcast.xml" <<XML
 </item></channel></rss>
 XML
 build/sparkle/bin/sign_update -f "$work/test.key" "$work/web/appcast.xml"
+plutil -replace CFBundleIdentifier -string "local.legacy.test.$(basename "$work")" "$plist"
 plutil -replace CFBundleVersion -string 10 "$plist"
 plutil -replace CFBundleShortVersionString -string 1.6.0 "$plist"
 codesign --force --sign - "$app"
@@ -55,6 +56,7 @@ for i in $(seq 1 50); do
     if [ -f "$work/restarted" ]; then
         test "$(cat "$work/restarted")" = 11
         test "$(plutil -extract CFBundleVersion raw "$plist")" = 11
+        test "$(plutil -extract CFBundleIdentifier raw "$plist")" = "local.maccleanup.test.$(basename "$work")"
         codesign --verify --deep --strict "$app"
         echo "OK: Sparkle 10 -> 11, signed download, installation, relaunch"
         exit 0

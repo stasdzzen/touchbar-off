@@ -25,8 +25,8 @@ cat > "$feed" <<XML
       <sparkle:version>$build</sparkle:version>
       <sparkle:shortVersionString>$version</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-      <description xml:lang="en" sparkle:descriptionFormat="plain-text">Install signed updates directly from the menu. Update checks run only when requested.</description>
-      <description xml:lang="ru" sparkle:descriptionFormat="plain-text">Устанавливайте подписанные обновления прямо из меню. Проверка запускается только по вашей команде.</description>
+      <description xml:lang="en" sparkle:descriptionFormat="plain-text">Compact menu, new app identifier and improved keyboard and screen cleaning diagnostics. Grant Accessibility access to the new copy and check Launch at Login.</description>
+      <description xml:lang="ru" sparkle:descriptionFormat="plain-text">Обновлено меню, изменён идентификатор приложения и добавлена диагностика чистки клавиатуры и экрана. Разрешите универсальный доступ новой копии и проверьте автозапуск.</description>
       <enclosure url="https://github.com/stasdzzen/touchbar-off/releases/download/v$version/$archive" sparkle:edSignature="$signature" length="$length" type="application/octet-stream"/>
     </item>
   </channel>
