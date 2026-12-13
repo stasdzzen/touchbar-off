@@ -35,6 +35,11 @@
 @property NSMenuItem *protectionItem;
 @property NSArray<CleaningWindow *> *windows;
 @property BOOL restoreKeyboardLock;
+@property NSTimer *exitTimer;
+@property NSTimeInterval holdStart;
+@property BOOL temporaryPanelOff;
+@property NSPanel *pointerNotice;
+@property NSTextField *exitLabel;
 @property SPUUpdater *updater;
 @property NSMenuItem *updateItem;
 @property NSMenuItem *resetItem;
@@ -51,7 +56,24 @@ static void ImportPanelSettings(NSUserDefaults *defaults, NSDictionary *previous
     }
 }
 
+#ifdef STORAGE_ENABLED
+extern void ShowStorage(void);
+extern void ShowSetup(void);
+#endif
 @implementation AppDelegate
+#ifdef STORAGE_ENABLED
+- (void)setupAction:(NSMenuItem *)item {
+    if (item.tag == 1) [self openAccessibility];
+    else if (item.tag == 2) [self restoreAccess];
+    else if (item.tag == 3) [self showError:NSLocalizedString(@"Конфиденциальность и безопасность → Файлы и папки", nil)];
+    else ShowSetup();
+}
+- (void)openStorage:(id)sender {
+    (void)sender;
+    ShowStorage();
+}
+#endif
+
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
@@ -82,6 +104,14 @@ static void ImportPanelSettings(NSUserDefaults *defaults, NSDictionary *previous
     [workspaceCenter addObserver:self selector:@selector(unlockKeyboardForLifecycle:) name:NSWorkspaceWillSleepNotification object:nil];
     [workspaceCenter addObserver:self selector:@selector(unlockKeyboardForLifecycle:) name:NSWorkspaceSessionDidResignActiveNotification object:nil];
 
+#ifdef STORAGE_ENABLED
+    if (![defaults boolForKey:@"DidShowSetup2"]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            ShowSetup();
+            [defaults setBool:YES forKey:@"DidShowSetup2"];
+        });
+    }
+#endif
     void *framework = dlopen("/System/Library/PrivateFrameworks/DFRBrightness.framework/DFRBrightness", RTLD_NOW | RTLD_LOCAL);
     Class clientClass = framework ? NSClassFromString(@"DFRBrightnessClient") : Nil;
     self.brightnessClient = clientClass ? [[clientClass alloc] init] : nil;
@@ -124,6 +154,21 @@ static void ImportPanelSettings(NSUserDefaults *defaults, NSDictionary *previous
     [self.menu addItem:modes];
 
     [self.menu addItem:NSMenuItem.separatorItem];
+#ifdef STORAGE_ENABLED
+    NSMenuItem *storage = [self.menu addItemWithTitle:NSLocalizedString(@"Очистка диска…", nil) action:@selector(openStorage:) keyEquivalent:@""];
+    storage.target = self;
+    storage.image = [NSImage imageWithSystemSymbolName:@"internaldrive" accessibilityDescription:nil];
+    [self.menu addItem:NSMenuItem.separatorItem];
+#endif
+    NSMenuItem *clean = [self.menu addItemWithTitle:NSLocalizedString(@"Ещё режимы чистки", nil) action:nil keyEquivalent:@""];
+    clean.image = [NSImage imageWithSystemSymbolName:@"sparkles" accessibilityDescription:nil];
+    clean.submenu = [[NSMenu alloc] initWithTitle:clean.title];
+    NSInteger mode = 0;
+    for (NSString *title in @[NSLocalizedString(@"Белый экран", nil), NSLocalizedString(@"Чистка трекпада", nil), NSLocalizedString(@"Чистка всего Mac", nil)]) {
+        NSMenuItem *item = [clean.submenu addItemWithTitle:title action:@selector(extraCleaning:) keyEquivalent:@""];
+        item.tag = ++mode;
+        item.target = self;
+    }
     NSString *settings = NSLocalizedString(@"Настройки", nil);
     if (@available(macOS 14.0, *)) {
         [self.menu addItem:[NSMenuItem sectionHeaderWithTitle:settings]];
@@ -131,6 +176,11 @@ static void ImportPanelSettings(NSUserDefaults *defaults, NSDictionary *previous
         NSMenuItem *heading = [self.menu addItemWithTitle:settings action:nil keyEquivalent:@""];
         heading.enabled = NO;
     }
+#ifdef STORAGE_ENABLED
+    NSMenuItem *setup = [self.menu addItemWithTitle:NSLocalizedString(@"Настройка доступа…", nil) action:@selector(setupAction:) keyEquivalent:@""];
+    setup.image = [NSImage imageWithSystemSymbolName:@"hand.raised" accessibilityDescription:nil];
+    setup.target = self;
+#endif
     self.protectionItem = [self.menu addItemWithTitle:NSLocalizedString(@"Защита Touch Bar", nil) action:@selector(toggleProtection:) keyEquivalent:@""];
     self.protectionItem.image = [NSImage imageWithSystemSymbolName:@"shield" accessibilityDescription:nil];
     self.protectionItem.target = self;
@@ -228,9 +278,9 @@ static void ImportPanelSettings(NSUserDefaults *defaults, NSDictionary *previous
 
 - (void)updateKeyboardUI {
     BOOL locked = self.keyboardLock.isLocked;
-    if (!locked && self.windows.count) [self finishCleaning:nil];
+    if (!locked && (self.windows.count || self.pointerNotice)) [self finishCleaning:nil];
     self.updateItem.enabled = !locked;
-    self.keyboardToggle.state = locked ? NSControlStateValueOn : NSControlStateValueOff;
+    self.keyboardToggle.state = locked && !self.keyboardLock.pointerOnly ? NSControlStateValueOn : NSControlStateValueOff;
     BOOL allowed = self.keyboardLock.hasAccessibility;
     self.keyboardRow.detail.stringValue = locked ? NSLocalizedString(@"Заблокирована", nil) :
         (allowed ? NSLocalizedString(@"Клавиши работают", nil) : NSLocalizedString(@"Нужен доступ", nil));
@@ -300,7 +350,7 @@ static void ImportPanelSettings(NSUserDefaults *defaults, NSDictionary *previous
     [self updateLoginItem];
     BOOL busy = self.updater.sessionInProgress;
     self.resetItem.enabled = self.removeItem.enabled = !busy && !self.windows.count;
-    self.keyboardToggle.enabled = !busy;
+    self.keyboardToggle.enabled = !busy && !self.keyboardLock.blockPointer;
     self.screenRow.control.enabled = !busy;
     if (self.ready) {
         if (self.panelMissing) [self restorePanel];
@@ -330,6 +380,54 @@ static void ImportPanelSettings(NSUserDefaults *defaults, NSDictionary *previous
         self.keyboardLock.failureStage ?: @"unknown"];
 }
 
+- (NSAlert *)accessResetConfirmation {
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = NSLocalizedString(@"Сбросить разрешение «Чистки мака»?", nil);
+    alert.informativeText = NSLocalizedString(@"Сброс затронет только «Универсальный доступ» этого приложения. Затем добавьте приложение кнопкой «+» и снова включите доступ.", nil);
+    [alert addButtonWithTitle:NSLocalizedString(@"Отмена", nil)].keyEquivalent = @"\r";
+    NSButton *reset = [alert addButtonWithTitle:NSLocalizedString(@"Сбросить", nil)];
+    reset.keyEquivalent = @"";
+    reset.hasDestructiveAction = YES;
+    return alert;
+}
+
+- (NSTask *)accessResetTask {
+    NSTask *task = [NSTask new];
+    task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/tccutil"];
+    task.arguments = @[@"reset", @"Accessibility", @"com.dzzen.maccleanup"];
+    return task;
+}
+
+- (void)openAccessibility {
+    NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"];
+    if (![NSWorkspace.sharedWorkspace openURL:url]) {
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = NSLocalizedString(@"Откройте «Универсальный доступ» вручную", nil);
+        alert.informativeText = NSLocalizedString(@"Системные настройки → Конфиденциальность и безопасность → Универсальный доступ", nil);
+        [alert runModal];
+    }
+}
+
+- (void)restoreAccess {
+    if (self.keyboardLock.hasAccessibility || self.accessResetConfirmation.runModal != NSAlertSecondButtonReturn ||
+        self.keyboardLock.hasAccessibility) return;
+    NSTask *task = self.accessResetTask;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        BOOL launched = [task launchAndReturnError:NULL];
+        if (launched) [task waitUntilExit];
+        BOOL success = launched && task.terminationStatus == 0;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!success) {
+                NSAlert *alert = [NSAlert new];
+                alert.messageText = NSLocalizedString(@"Не удалось сбросить разрешение", nil);
+                alert.informativeText = NSLocalizedString(@"В «Универсальном доступе» удалите старую запись кнопкой «−», затем добавьте приложение кнопкой «+».", nil);
+                [alert runModal];
+            }
+            [self openAccessibility];
+        });
+    });
+}
+
 - (void)showKeyboardError:(NSString *)message {
     [self.menu cancelTracking];
     [NSApp activateIgnoringOtherApps:YES];
@@ -337,16 +435,18 @@ static void ImportPanelSettings(NSUserDefaults *defaults, NSDictionary *previous
     NSAlert *alert = [NSAlert new];
     alert.messageText = NSLocalizedString(@"Клавиатура не заблокирована", nil);
     NSString *reason = denied ?
-        NSLocalizedString(@"macOS не подтвердила доступ для этой копии. В разделе «Универсальный доступ» добавьте Mac Cleanup.app из «Программ» кнопкой «+» и разрешите доступ. Затем откройте меню снова.", nil) :
+        NSLocalizedString(@"macOS не дала доступ этой копии. Добавьте приложение в «Универсальный доступ». Если переключатель уже включён, выберите «Восстановить доступ…».", nil) :
         NSLocalizedString(@"Универсальный доступ есть, но macOS не включила блокировку. Клавиши работают. Скопируйте диагностику, если ошибка повторяется.", nil);
     alert.informativeText = [NSString stringWithFormat:@"%@\n\n%@", reason, self.cleaningDiagnostic];
     [alert addButtonWithTitle:NSLocalizedString(@"Понятно", nil)];
     [alert addButtonWithTitle:NSLocalizedString(@"Скопировать диагностику", nil)];
     if (denied) [alert addButtonWithTitle:NSLocalizedString(@"Открыть настройки", nil)];
+    if (denied) [alert addButtonWithTitle:NSLocalizedString(@"Восстановить доступ…", nil)];
     NSModalResponse result = alert.runModal;
-    if (result == NSAlertThirdButtonReturn && denied) {
-        NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"];
-        [NSWorkspace.sharedWorkspace openURL:url];
+    if (denied && result == NSAlertFirstButtonReturn + 3) {
+        [self restoreAccess];
+    } else if (result == NSAlertThirdButtonReturn && denied) {
+        [self openAccessibility];
     } else if (result == NSAlertSecondButtonReturn) {
         [NSPasteboard.generalPasteboard clearContents];
         [NSPasteboard.generalPasteboard setString:self.cleaningDiagnostic forType:NSPasteboardTypeString];
@@ -389,6 +489,91 @@ static void ImportPanelSettings(NSUserDefaults *defaults, NSDictionary *previous
     return frames;
 }
 
+- (void)storageCleaning:(NSMenuItem *)item {
+    if (self.updater.sessionInProgress || self.maintaining) return;
+    if (item.tag == 4) {
+        if (self.ready && !self.panelMissing) [self applyEnabled:!self.enabled];
+        else [self showError:NSLocalizedString(@"Дисплей Touch Bar пока недоступен. Откройте меню ещё раз.", nil)];
+    } else if (item.tag == 5) {
+        if (self.keyboardLock.isLocked) [self.keyboardLock unlock];
+        else if (![self.keyboardLock lock]) [self showKeyboardError:self.keyboardLock.status];
+    } else if (item.tag == 6) [self startCleaning:nil];
+    else [self extraCleaning:item];
+}
+- (void)extraCleaning:(NSMenuItem *)item {
+    [self.menu cancelTracking];
+    if (self.keyboardLock.isLocked || self.updater.sessionInProgress || self.maintaining) {
+        [self showError:NSLocalizedString(@"Сначала завершите текущую чистку или обновление.", nil)];
+        return;
+    }
+    if (item.tag == 1) {
+        [self startCleaning:nil];
+        for (CleaningWindow *window in self.windows) {
+            window.backgroundColor = NSColor.whiteColor;
+            window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+        }
+        return;
+    }
+    BOOL trackpad = item.tag == 2;
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = item.title;
+    alert.informativeText = [NSString stringWithFormat:@"%@\n\n%@", trackpad ?
+        NSLocalizedString(@"Мышь и трекпад будут заблокированы. Клавиатура останется доступна.", nil) :
+        NSLocalizedString(@"Экран погаснет. Клавиатура, мышь и трекпад будут заблокированы.", nil),
+        NSLocalizedString(@"Выход по Esc, удержанием обеих ⌘ 3 секунды или пятью правыми кликами за 3 секунды. Системные жесты могут срабатывать.", nil)];
+    [alert addButtonWithTitle:NSLocalizedString(@"Отмена", nil)];
+    [alert addButtonWithTitle:NSLocalizedString(@"Начать", nil)];
+    if (alert.runModal != NSAlertSecondButtonReturn || self.keyboardLock.isLocked) return;
+    if (trackpad) {
+        if (![self.keyboardLock lock]) { [self showKeyboardError:self.keyboardLock.status]; return; }
+        self.keyboardLock.pointerOnly = YES;
+        [self updateKeyboardUI];
+        self.pointerNotice = [[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,510,62) styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+        self.pointerNotice.level = NSStatusWindowLevel + 1;
+        self.pointerNotice.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces;
+        [self.pointerNotice center];
+        [self.pointerNotice orderFrontRegardless];
+        if (!self.pointerNotice.visible) { [self.keyboardLock unlock]; return; }
+        __weak AppDelegate *weak = self;
+        __weak NSPanel *notice = self.pointerNotice;
+        self.keyboardLock.screenEscape = ^{
+            if (notice && weak.pointerNotice == notice) [weak finishCleaning:nil];
+        };
+    } else {
+        [self startCleaning:nil];
+        if (!self.windows.count) return;
+        for (CleaningWindow *window in self.windows) [window.finish removeFromSuperview];
+        if (self.ready && self.enabled && [self.brightnessClient getDFRDisplayID] > 0)
+            self.temporaryPanelOff = [self.brightnessClient turnOff];
+    }
+    if (!self.keyboardLock.isLocked) { [self finishCleaning:nil]; return; }
+    self.keyboardLock.blockPointer = YES;
+    NSView *host = (self.pointerNotice ?: self.windows.firstObject).contentView;
+    self.exitLabel = [NSTextField labelWithString:@""];
+    self.exitLabel.alignment = NSTextAlignmentCenter;
+    self.exitLabel.frame = NSMakeRect(0,trackpad ? 22 : 52,NSWidth(host.bounds),22);
+    self.exitLabel.textColor = trackpad ? NSColor.labelColor : NSColor.lightGrayColor;
+    [host addSubview:self.exitLabel];
+    self.holdStart = 0;
+    self.exitTimer = [NSTimer timerWithTimeInterval:0.1 target:self selector:@selector(checkExit:) userInfo:nil repeats:YES];
+    [NSRunLoop.mainRunLoop addTimer:self.exitTimer forMode:NSRunLoopCommonModes];
+    [self checkExit:self.exitTimer];
+}
+- (void)checkExit:(NSTimer *)timer {
+    if (timer != self.exitTimer || !self.keyboardLock.isLocked) return;
+    BOOL held = CGEventSourceKeyState(kCGEventSourceStateHIDSystemState, 55) &&
+                CGEventSourceKeyState(kCGEventSourceStateHIDSystemState, 54);
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    [self updateHold:held now:now];
+}
+- (void)updateHold:(BOOL)held now:(NSTimeInterval)now {
+    if (!held) self.holdStart = 0;
+    else if (!self.holdStart) self.holdStart = now;
+    if (held && now - self.holdStart >= 3) { [self finishCleaning:nil]; return; }
+    self.exitLabel.stringValue = held ? [NSString stringWithFormat:@"⌘ + ⌘   %.0f%%", (now-self.holdStart)*100/3] :
+        (self.pointerNotice ? NSLocalizedString(@"Мышь и трекпад заблокированы · Esc для выхода", nil) :
+        NSLocalizedString(@"Чистка всего Mac · Esc или обе ⌘ на 3 секунды", nil));
+}
 - (void)toggleScreen:(NSSwitch *)sender {
     if (sender.state == NSControlStateValueOn) {
         [self.menu cancelTracking];
@@ -442,6 +627,17 @@ static void ImportPanelSettings(NSUserDefaults *defaults, NSDictionary *previous
 
 - (void)finishCleaning:(id)sender {
     (void)sender;
+    BOOL pointerOnly = self.pointerNotice != nil;
+    [self.exitTimer invalidate];
+    self.exitTimer = nil;
+    [self.pointerNotice orderOut:nil];
+    self.pointerNotice = nil;
+    self.exitLabel = nil;
+    self.keyboardLock.blockPointer = self.keyboardLock.pointerOnly = NO;
+    if (self.temporaryPanelOff) {
+        self.temporaryPanelOff = NO;
+        [self restorePanel];
+    }
     NSArray *windows = self.windows;
     self.windows = nil;
     self.keyboardLock.screenEscape = nil;
@@ -450,7 +646,7 @@ static void ImportPanelSettings(NSUserDefaults *defaults, NSDictionary *previous
         [NSObject cancelPreviousPerformRequestsWithTarget:window];
         [window orderOut:nil];
     }
-    if (windows && !self.restoreKeyboardLock && self.keyboardLock.isLocked) [self.keyboardLock unlock];
+    if ((pointerOnly || (windows && !self.restoreKeyboardLock)) && self.keyboardLock.isLocked) [self.keyboardLock unlock];
 }
 
 // Create the updater only in response to an explicit menu action.

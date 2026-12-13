@@ -21,3 +21,5 @@ xcrun clang -Fbuild/sparkle -framework Sparkle -Wl,-rpath,"$PWD/build/sparkle" -
 build/tests/test-keyboard
 plutil -lint Info.plist
 sh -n build.sh build-app.sh package.sh tests/run.sh
+xcrun swiftc -target arm64-apple-macos13.0 -module-cache-path build/modules Storage.swift tests/StorageTests.swift -o build/storage-tests
+build/storage-tests

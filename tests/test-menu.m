@@ -167,6 +167,14 @@ static void TestMaintenance(void) {
 int main(void) { @autoreleasepool {
     [NSApplication sharedApplication];
     TestMaintenance();
+    AppDelegate *recovery = [AppDelegate new];
+    NSAlert *confirmation = recovery.accessResetConfirmation;
+    assert(confirmation.buttons.count == 2 && confirmation.buttons[1].hasDestructiveAction);
+    assert([confirmation.buttons[0].keyEquivalent isEqualToString:@"\r"]);
+    assert(!confirmation.buttons[1].keyEquivalent.length);
+    NSTask *task = recovery.accessResetTask;
+    assert([task.executableURL.path isEqualToString:@"/usr/bin/tccutil"]);
+    assert(([task.arguments isEqual:@[@"reset", @"Accessibility", @"com.dzzen.maccleanup"]]));
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     NSString *language = [defaults stringForKey:@"TestLanguage"];
     if (language) {
@@ -300,6 +308,14 @@ int main(void) { @autoreleasepool {
     [app startCleaning:nil];
     assert(app.windows.count == 2 && app.keyboardLock.isLocked);
     assert(!app.updateItem.enabled);
+    [app updateHold:YES now:1];
+    [app updateHold:NO now:3];
+    [app updateHold:YES now:4];
+    [app updateHold:YES now:6.99];
+    assert(app.windows.count == 2 && app.keyboardLock.isLocked);
+    [app updateHold:YES now:7];
+    assert(!app.windows.count && !app.keyboardLock.isLocked);
+    [app startCleaning:nil];
     [app checkUpdates:app.updateItem];
     assert(!app.updater);
     CleaningWindow *window = app.windows.firstObject;

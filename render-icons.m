@@ -7,20 +7,11 @@ static void render(NSString *path, int pixels, BOOL menu) {
     NSAffineTransform *scale = [NSAffineTransform transform];
     [scale scaleBy:pixels / (menu ? 20.0 : 1024.0)];
     [scale concat];
-    if (menu) {
-        [[NSColor blackColor] setStroke];
-        NSBezierPath *frame = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(1,4,18,10) xRadius:3 yRadius:3];
-        frame.lineWidth = 1.4; [frame stroke];
-        NSBezierPath *power = [NSBezierPath bezierPath];
-        [power appendBezierPathWithArcWithCenter:NSMakePoint(10,8.4) radius:3 startAngle:120 endAngle:420 clockwise:NO];
-        [power moveToPoint:NSMakePoint(10,12.2)]; [power lineToPoint:NSMakePoint(10,9.3)];
-        power.lineWidth = 1.3; power.lineCapStyle = NSLineCapStyleRound; [power stroke];
-    } else {
-        NSImage *art = [[NSImage alloc] initWithContentsOfFile:@"assets/mac-cleanup.png"];
-        if (!art) exit(1);
-        NSGraphicsContext.currentContext.imageInterpolation = NSImageInterpolationHigh;
-        [art drawInRect:NSMakeRect(32,32,960,960)];
-    }
+    NSString *source = menu ? @"assets/menu-icon.svg" : @"assets/app-icon.svg";
+    NSImage *art = [[NSImage alloc] initWithContentsOfFile:source];
+    if (!art) exit(1);
+    NSGraphicsContext.currentContext.imageInterpolation = NSImageInterpolationHigh;
+    [art drawInRect:menu ? NSMakeRect(0,0,20,18) : NSMakeRect(0,0,1024,1024)];
     [NSGraphicsContext restoreGraphicsState];
     NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
     if (![png writeToFile:path atomically:YES]) { fprintf(stderr,"Не удалось записать PNG\n"); exit(1); }

@@ -29,6 +29,8 @@ static BOOL TBPointerEvent(CGEventType type) {
 
 @implementation TBKeyboardLock {
     BOOL _locked;
+    NSUInteger _clicks;
+    NSTimeInterval _firstClick;
 }
 - (instancetype)init {
     return [self initWithBackend:[TBSystemKeyboardBackend new]];
@@ -76,6 +78,8 @@ static BOOL TBPointerEvent(CGEventType type) {
 - (void)unlock { [self unlockWithStatus:NSLocalizedString(@"Клавиатура доступна", nil)]; }
 - (void)unlockWithStatus:(NSString *)status {
     _locked = NO;
+    self.blockPointer = self.pointerOnly = NO;
+    _clicks = 0;
     [self.backend stop];
     self.status = status;
     [self changed];
@@ -88,6 +92,14 @@ static BOOL TBPointerEvent(CGEventType type) {
     }
     if (!self.isLocked || !event) return event;
     if (TBPointerEvent(type)) {
+        if (self.blockPointer) {
+            if (type == kCGEventRightMouseDown && self.screenEscape) {
+                NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+                if (!_clicks || now - _firstClick > 3) { _firstClick = now; _clicks = 0; }
+                if (++_clicks == 5) dispatch_async(dispatch_get_main_queue(), self.screenEscape);
+            }
+            return NULL;
+        }
         // Ctrl-click и Shift-scroll не должны мешать разблокировке мышью.
         // Не изменяем кнопки, координаты, delta, momentum или тип события.
         CGEventFlags keyboardFlags = kCGEventFlagMaskAlphaShift | kCGEventFlagMaskShift |
@@ -104,9 +116,11 @@ static BOOL TBPointerEvent(CGEventType type) {
             dispatch_async(dispatch_get_main_queue(), self.screenEscape);
             return NULL;
         }
+        if (self.pointerOnly) return event;
         // Power не блокируется. Touch ID не является клавиатурным CGEvent.
         return code == TBPowerKeyCode ? event : NULL;
     }
+    if (self.pointerOnly) return event;
     if (type == TBSystemDefined) {
         NSEvent *native = [NSEvent eventWithCGEvent:event];
         if (native.type == NSEventTypeSystemDefined && native.subtype == 8) {

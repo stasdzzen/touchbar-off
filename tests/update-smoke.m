@@ -9,7 +9,7 @@
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     (void)note;
     NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"];
-    if ([version isEqualToString:@"11"]) {
+    if ([version isEqualToString:@"14"]) {
         NSURL *marker = [[NSBundle.mainBundle.bundleURL URLByDeletingLastPathComponent] URLByAppendingPathComponent:@"restarted"];
         [version writeToURL:marker atomically:YES encoding:NSUTF8StringEncoding error:nil];
         [NSApp terminate:nil];

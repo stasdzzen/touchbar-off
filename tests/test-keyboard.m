@@ -40,6 +40,21 @@ int main(void) { @autoreleasepool {
 
     CGEventRef key = CGEventCreateKeyboardEvent(NULL, 0, true);
     assert(key);
+    __block int exits = 0;
+    lock.screenEscape = ^{ exits++; };
+    lock.blockPointer = YES;
+    for (int i = 0; i < 5; i++) assert(!backend.handler(kCGEventRightMouseDown, key));
+    assert(!backend.handler(kCGEventScrollWheel, key));
+    assert(!backend.handler(kCGEventLeftMouseDown, key));
+    lock.pointerOnly = YES;
+    assert(backend.handler(kCGEventKeyDown, key) == key);
+    CGEventSetIntegerValueField(key, kCGKeyboardEventKeycode, 53);
+    assert(!backend.handler(kCGEventKeyDown, key));
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.03]];
+    assert(exits == 2);
+    lock.pointerOnly = lock.blockPointer = NO;
+    lock.screenEscape = nil;
+    CGEventSetIntegerValueField(key, kCGKeyboardEventKeycode, 0);
     for (NSNumber *type in @[@(kCGEventKeyDown), @(kCGEventKeyUp), @(kCGEventFlagsChanged)]) {
         assert(backend.handler(type.unsignedIntValue, key) == NULL);
     }

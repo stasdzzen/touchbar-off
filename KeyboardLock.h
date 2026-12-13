@@ -19,6 +19,8 @@ typedef CGEventRef (^TBKeyboardEventHandler)(CGEventType type, CGEventRef event)
 @property (nonatomic, readonly, copy) NSString *failureStage;
 @property (nonatomic, copy) void (^stateChanged)(void);
 @property (nonatomic, copy) void (^screenEscape)(void);
+@property BOOL blockPointer;
+@property BOOL pointerOnly;
 - (instancetype)initWithBackend:(id<TBKeyboardBackend>)backend;
 - (BOOL)lock;
 - (void)unlock;
